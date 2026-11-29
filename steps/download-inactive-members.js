@@ -2,6 +2,17 @@ require('dotenv/config');
 
 const { SportlinkSession } = require('../lib/sportlink-session');
 const { createLoggerAdapter, createDebugLogger, isDebugEnabled } = require('../lib/log-adapters');
+const { SportlinkApi } = require('../lib/sportlink-api');
+const { SearchMembersClient } = require('../lib/sportlink-operations');
+
+/** Direct-API inactive member list (no browser). */
+async function runDownloadInactiveDirect(options = {}, log = () => {}) {
+  const api = options.api || new SportlinkApi({ log });
+  const search = new SearchMembersClient(api);
+  const members = await search.search({ includeInactive: true });
+  log(`Downloaded ${members.length} inactive members from Sportlink (direct API)`);
+  return { success: true, members, memberCount: members.length };
+}
 
 const LEGACY_ACTIVE_STATUS_SELECTOR = '#chipStatusACTIVE';
 const MEMBER_STATUS_DROPDOWN_SELECTOR = '#dropdownMultiMemberStatus_styled';
@@ -62,8 +73,18 @@ async function selectInactiveMemberStatus(page) {
  */
 async function runDownloadInactive(options = {}) {
   const { logger, verbose = false, page: sharedPage } = options;
-
   const { log, verbose: logVerbose, error: logError } = createLoggerAdapter({ logger, verbose });
+
+  // Direct-API path (default). Browser path is kept as fallback.
+  if (options.direct === true || (options.direct !== false && !sharedPage)) {
+    try {
+      return await runDownloadInactiveDirect({ ...options, logger }, logVerbose);
+    } catch (err) {
+      if (options.direct === true) throw err;
+      logError(`Direct API failed (${err.message}); falling back to browser path`);
+    }
+  }
+
   const logDebug = createDebugLogger();
 
   let session;
@@ -147,7 +168,7 @@ async function runDownloadInactive(options = {}) {
   }
 }
 
-module.exports = { runDownloadInactive, selectInactiveMemberStatus };
+module.exports = { runDownloadInactive, selectInactiveMemberStatus, runDownloadInactiveDirect };
 
 // CLI entry point
 if (require.main === module) {

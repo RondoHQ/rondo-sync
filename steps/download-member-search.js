@@ -1,4 +1,6 @@
 const { selectInactiveMemberStatus } = require('./download-inactive-members');
+const { SportlinkApi } = require('../lib/sportlink-api');
+const { SearchMembersClient } = require('../lib/sportlink-operations');
 
 /** Validate a targeted SearchMembers response without mistaking missing data for empty values. */
 function readMemberSearchResult(data, knvbId) {
@@ -17,8 +19,41 @@ function readMemberSearchResult(data, knvbId) {
   return member;
 }
 
-/** Fetch one complete, current member record using the same search as the People import. */
-async function fetchMemberSearchData(page, knvbId, logger, { session } = {}) {
+/** Direct-API targeted member lookup (no browser). Same result shape. */
+async function fetchMemberSearchDataDirect(api, knvbId, logger, { includeInactiveFirst = false } = {}) {
+  const search = new SearchMembersClient(api);
+  const order = includeInactiveFirst ? [true, false] : [false, true];
+  for (const inactive of order) {
+    try {
+      const members = await search.search({ searchText: knvbId, includeInactive: inactive });
+      const member = readMemberSearchResult({ Members: members }, knvbId);
+      if (member) return member;
+      logger?.verbose?.(`No exact ${inactive ? 'inactive' : 'active'} SearchMembers match for ${knvbId}`);
+    } catch (err) {
+      if (err.status !== 420) throw err;
+      logger?.verbose?.(`Search (inactive=${inactive}) failed for ${knvbId}: ${err.message}`);
+    }
+  }
+  throw new Error(`SearchMembers did not return ${knvbId}; individual sync stopped`);
+}
+
+/**
+ * Fetch one complete, current member record using the same search as the People import.
+ * Uses the direct API by default; pass a Playwright `page` to keep the browser path.
+ */
+async function fetchMemberSearchData(pageOrApi, knvbId, logger, { session, api, direct } = {}) {
+  const useDirect = direct !== false && !(pageOrApi && typeof pageOrApi.goto === 'function');
+  if (useDirect) {
+    const a = (api || pageOrApi) instanceof SportlinkApi ? (api || pageOrApi) : new SportlinkApi({ log: logger?.verbose?.bind(logger?.verbose) });
+    try {
+      return await fetchMemberSearchDataDirect(a, knvbId, logger);
+    } catch (err) {
+      if (direct === true) throw err;
+      if (!(pageOrApi && typeof pageOrApi.goto === 'function')) throw err; // no browser page to fall back to
+      logger?.verbose?.(`Direct search failed (${err.message}); falling back to browser path`);
+    }
+  }
+  const page = pageOrApi;
   for (const inactive of [false, true]) {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
@@ -60,4 +95,4 @@ async function fetchMemberSearchData(page, knvbId, logger, { session } = {}) {
   throw new Error(`SearchMembers did not return ${knvbId}; individual sync stopped`);
 }
 
-module.exports = { fetchMemberSearchData, readMemberSearchResult };
+module.exports = { fetchMemberSearchData, readMemberSearchResult, fetchMemberSearchDataDirect };

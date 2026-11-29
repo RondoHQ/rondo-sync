@@ -7,6 +7,24 @@ const { createSyncLogger } = require('../lib/logger');
 const { SportlinkSession } = require('../lib/sportlink-session');
 const { createDebugLogger } = require('../lib/log-adapters');
 const { parseMemberHeaderResponse, downloadPhotoFromUrl } = require('../lib/photo-utils');
+const { SportlinkApi } = require('../lib/sportlink-api');
+
+/** Direct-API photo processing for one member (no browser). */
+async function processPhotoDirect(api, member, photosDir, logger) {
+  let memberHeaderData;
+  try {
+    memberHeaderData = await api.call('member/MemberHeader', { params: { PublicPersonId: member.knvb_id } });
+  } catch (err) {
+    if (err.status === 404) return { state: 'failed', message: 'No MemberHeader response' };
+    throw err;
+  }
+  const headerResult = parseMemberHeaderResponse(memberHeaderData, member.knvb_id);
+  if (!headerResult.photo_url) return { state: 'failed', message: 'No photo URL in MemberHeader' };
+  const photoResult = await downloadPhotoFromUrl(headerResult.photo_url, member.knvb_id, photosDir, logger);
+  if (photoResult.permanent_error) return { state: 'skipped' };
+  if (photoResult.success) return { state: 'downloaded', bytes: photoResult.bytes };
+  return { state: 'failed', message: 'Photo download failed' };
+}
 
 /**
  * Photo download step.
@@ -48,6 +66,39 @@ async function runPhotoDownload(options = {}) {
     // Ensure photos directory exists
     const photosDir = path.join(process.cwd(), 'photos');
     await fs.mkdir(photosDir, { recursive: true });
+
+    // Direct-API path (default). Browser path is kept as fallback:
+    // pass `direct: false` or a shared `page` to use it.
+    if (options.direct === true || (options.direct !== false && !sharedPage)) {
+      const api = options.api || new SportlinkApi({ log: m => logger.verbose(m) });
+      try {
+        for (let i = 0; i < members.length; i++) {
+          const member = members[i];
+          logger.verbose(`Processing ${i + 1}/${members.length}: ${member.knvb_id}`);
+          try {
+            const outcome = await processPhotoDirect(api, member, photosDir, logger);
+            if (outcome.state === 'skipped') {
+              updatePhotoState(db, member.knvb_id, 'error');
+              result.skipped++;
+            } else if (outcome.state === 'downloaded') {
+              updatePhotoState(db, member.knvb_id, 'downloaded');
+              result.downloaded++;
+            } else {
+              result.failed++;
+              result.errors.push({ knvb_id: member.knvb_id, message: outcome.message });
+            }
+          } catch (err) {
+            result.failed++;
+            result.errors.push({ knvb_id: member.knvb_id, message: err.message });
+          }
+        }
+        logger.log(`Photos (direct API): ${result.downloaded} downloaded, ${result.skipped} unavailable, ${result.failed} failed (${result.total} total)`);
+        return result;
+      } catch (err) {
+        if (options.direct === true) throw err;
+        logger.log(`Direct API failed (${err.message}); falling back to browser path`);
+      }
+    }
 
     const logDebug = createDebugLogger();
     let session;
@@ -160,7 +211,7 @@ async function runPhotoDownload(options = {}) {
   }
 }
 
-module.exports = { runPhotoDownload };
+module.exports = { runPhotoDownload, processPhotoDirect };
 
 // CLI entry point
 if (require.main === module) {

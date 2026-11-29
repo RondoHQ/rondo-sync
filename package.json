@@ -97,5 +97,8 @@
     "lettermint": "^2.0.0",
     "otplib": "latest",
     "playwright": "latest"
+  },
+  "allowScripts": {
+    "better-sqlite3@12.8.0": true
   }
 }

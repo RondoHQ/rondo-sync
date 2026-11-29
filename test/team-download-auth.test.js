@@ -51,7 +51,7 @@ for (const endpoint of ['UnionTeams', 'ClubTeams']) {
     t.mock.method(SportlinkSession.prototype, 'getPage', async () => page);
     t.mock.method(SportlinkSession.prototype, 'relogin', async () => { logins++; });
     t.mock.method(SportlinkSession.prototype, 'close', async () => { closes++; });
-    const result = await runTeamDownload({ rosters: false, logger });
+    const result = await runTeamDownload({ rosters: false, logger, direct: false });
     assert.equal(result.success, true);
     assert.equal(logins, 1);
     assert.equal(closes, 1);

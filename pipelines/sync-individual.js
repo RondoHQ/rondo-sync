@@ -2,6 +2,7 @@
 require('dotenv/config');
 
 const { SportlinkSession } = require('../lib/sportlink-session');
+const { SportlinkApi } = require('../lib/sportlink-api');
 const { fetchMemberSearchData } = require('../steps/download-member-search');
 const { openDb: openLapostaDb, getLatestSportlinkResults } = require('../lib/laposta-db');
 const {
@@ -73,13 +74,15 @@ function applyResolutions(originalData, resolutions) {
 }
 
 function isRetryableMembershipFetchError(error) {
+  if (error?.status === 401) return true;
   const message = String(error?.message || '').toLowerCase();
   return (
     message.includes('non-json') ||
     message.includes('json parse') ||
     message.includes('memberteams request failed') ||
     message.includes('failed to fetch') ||
-    message.includes('timeout')
+    message.includes('timeout') ||
+    message.includes('http 401')
   );
 }
 
@@ -104,7 +107,7 @@ async function fetchFreshDataFromSportlink(knvbId, db, options = {}) {
   const { verbose = false } = options;
   const log = verbose ? console.log : () => {};
 
-  log('Launching browser to fetch fresh data from Sportlink...');
+  log('Fetching fresh data from Sportlink (direct API, browser fallback)...');
 
   const logger = {
     log: verbose ? console.log : () => {},
@@ -112,19 +115,37 @@ async function fetchFreshDataFromSportlink(knvbId, db, options = {}) {
     error: console.error
   };
 
-  const session = new SportlinkSession({ logger });
-  const page = await session.getPage();
+  // Direct Sportlink API is the default; the browser session is created lazily
+  // only when a read needs the fallback path.
+  const api = new SportlinkApi({ log: m => logger.verbose(m) });
+  let session = null;
+  const browserPage = async () => {
+    session = session || new SportlinkSession({ logger });
+    return session.getPage();
+  };
+  const fetchVia = async (label, directFn, browserFn) => {
+    try {
+      return await directFn();
+    } catch (err) {
+      log(`  ${label}: direct failed (${err.message}); falling back to browser...`);
+      return await browserFn(await browserPage());
+    }
+  };
 
   try {
     log('Sportlink session ready');
 
     // /general omits game activity and age class. Refresh the exact member's
     // complete search record before any writes instead of reusing the bulk snapshot.
-    const searchMember = await fetchMemberSearchData(page, knvbId, logger, { session });
+    const searchMember = await fetchVia('member search',
+      () => fetchMemberSearchData(null, knvbId, logger),
+      (page) => fetchMemberSearchData(page, knvbId, logger, { session }));
 
     // Fetch general member data (person, communication, address, parental info)
     log(`Fetching general data for ${knvbId}...`);
-    const generalData = await fetchMemberGeneralData(page, knvbId, logger);
+    const generalData = await fetchVia('general data',
+      () => fetchMemberGeneralData(api, knvbId, logger),
+      (page) => fetchMemberGeneralData(page, knvbId, logger));
     if (generalData && generalData.PublicPersonId !== knvbId) {
       throw new Error(`General data identity does not match ${knvbId}`);
     }
@@ -137,7 +158,9 @@ async function fetchFreshDataFromSportlink(knvbId, db, options = {}) {
 
     // Fetch functions
     log(`Fetching functions for ${knvbId}...`);
-    const functionsData = await fetchMemberFunctions(page, knvbId, logger);
+    const functionsData = await fetchVia('functions',
+      () => fetchMemberFunctions(api, knvbId, logger),
+      (page) => fetchMemberFunctions(page, knvbId, logger));
 
     let functions = [];
     let committees = [];
@@ -151,7 +174,9 @@ async function fetchFreshDataFromSportlink(knvbId, db, options = {}) {
 
     // Fetch free fields (Other tab)
     log(`Fetching free fields (Other tab) for ${knvbId}...`);
-    const freeFieldsData = await fetchMemberDataFromOtherPage(page, knvbId, logger);
+    const freeFieldsData = await fetchVia('free fields',
+      () => fetchMemberDataFromOtherPage(api, knvbId, logger),
+      (page) => fetchMemberDataFromOtherPage(page, knvbId, logger));
 
     if (freeFieldsData) {
       log(`  FreeScout ID: ${freeFieldsData.freescout_id || 'none'}`);
@@ -164,7 +189,7 @@ async function fetchFreshDataFromSportlink(knvbId, db, options = {}) {
     log(`Fetching financial data for ${knvbId}...`);
     let invoiceData = null;
     try {
-      invoiceData = await fetchMemberFinancialData(page, knvbId, logger);
+      invoiceData = await fetchMemberFinancialData(api, knvbId, logger);
       if (invoiceData) {
         upsertMemberInvoiceData(db, [invoiceData]);
         log(`  Invoice email: ${invoiceData.invoice_email || 'none'}`);
@@ -180,13 +205,14 @@ async function fetchFreshDataFromSportlink(knvbId, db, options = {}) {
     let teamMemberships = [];
     log(`Fetching memberships for ${knvbId}...`);
     try {
-      teamMemberships = await fetchMemberTeamMemberships(page, knvbId, logger);
+      teamMemberships = await fetchMemberTeamMemberships(api, knvbId, logger);
     } catch (error) {
       if (!isRetryableMembershipFetchError(error)) {
         throw error;
       }
 
-      log(`  Membership fetch failed (${error.message}). Re-authenticating and retrying once...`);
+      log(`  Membership fetch failed (${error.message}). Re-authenticating and retrying once via browser...`);
+      const page = await browserPage();
       try {
         await session.relogin();
         teamMemberships = await fetchMemberTeamMemberships(page, knvbId, logger);
@@ -254,8 +280,10 @@ async function fetchFreshDataFromSportlink(knvbId, db, options = {}) {
     };
 
   } finally {
-    await session.close();
-    log('Browser closed');
+    if (session) {
+      await session.close();
+      log('Browser closed');
+    }
   }
 }
 

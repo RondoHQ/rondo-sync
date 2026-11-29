@@ -4,6 +4,7 @@ const { rondoClubRequest } = require('../lib/rondo-club-client');
 const { openDb, getPlayerHistoryMembers, getAllTeams, computeMemberTeamSignature, updateMemberPlayerHistorySignature } = require('../lib/rondo-club-db');
 const { createSyncLogger } = require('../lib/logger');
 const { SportlinkSession } = require('../lib/sportlink-session');
+const { SportlinkApi } = require('../lib/sportlink-api');
 const { fetchMemberTeamMemberships } = require('./download-functions-from-sportlink');
 const { normalizeTeamMembershipSeasons, isTeamMembershipCurrent } = require('../lib/team-membership-periods');
 const { buildUniqueTeamMap } = require('../lib/team-lookup');
@@ -301,24 +302,25 @@ async function syncSingleMember(options = {}) {
   }
 }
 
-async function fetchPlayerHistoryWithRetry(page, knvbId, logger, options = {}) {
+async function fetchPlayerHistoryWithRetry(pageOrApi, knvbId, logger, options = {}) {
   const { session, fetchMemberships = fetchMemberTeamMemberships } = options;
   try {
-    return await fetchMemberships(page, knvbId, logger, { strict: true });
+    return await fetchMemberships(pageOrApi, knvbId, logger, { strict: true });
   } catch (error) {
     if (error.code === 'ERR_SPORTLINK_MEMBER_NOT_FOUND') throw error;
     const message = String(error?.message || '').toLowerCase();
-    const retryable = error.code === 'ERR_MEMBER_TEAMS_PANEL_NOT_LOADED' || [
-      'non-json', 'json parse', 'failed to fetch', 'timeout', 'memberteams request failed'
+    const retryable = error.code === 'ERR_MEMBER_TEAMS_PANEL_NOT_LOADED' || error.status === 401 || [
+      'non-json', 'json parse', 'failed to fetch', 'timeout', 'memberteams request failed', 'http 401'
     ].some(fragment => message.includes(fragment));
     if (!retryable) throw error;
 
     logger.verbose(`  Membership fetch failed for ${knvbId}; retrying once${session ? ' after re-authentication' : ''}...`);
+    let target = pageOrApi;
     if (session) {
       await session.relogin();
-      page = await session.getPage();
+      target = await session.getPage();
     }
-    return fetchMemberships(page, knvbId, logger, { strict: true });
+    return fetchMemberships(target, knvbId, logger, { strict: true });
   }
 }
 
@@ -366,8 +368,9 @@ async function runSync(options = {}) {
     if (sharedPage) {
       page = sharedPage;
     } else {
-      session = new SportlinkSession({ logger });
-      page = await session.getPage();
+      // Direct Sportlink API (no browser); the browser session remains the
+      // fallback inside fetchPlayerHistoryWithRetry when a session is supplied.
+      page = options.api || new SportlinkApi({ log: m => logger.verbose(m) });
     }
 
     for (let i = 0; i < members.length; i++) {

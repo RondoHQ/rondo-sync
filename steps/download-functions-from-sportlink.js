@@ -22,6 +22,11 @@ const { loginToSportlink } = require('../lib/sportlink-login');
 const { createLoggerAdapter, createDebugLogger } = require('../lib/log-adapters');
 const { rondoClubRequest } = require('../lib/rondo-club-client');
 const { parseMemberHeaderResponse } = require('../lib/photo-utils');
+const { SportlinkApi } = require('../lib/sportlink-api');
+
+/** A Playwright page (browser path) vs a SportlinkApi / null (direct path). */
+const isPlaywrightPage = (x) => x != null && typeof x.goto === 'function' && typeof x.waitForResponse === 'function';
+const resolveApi = (x, logger) => (x instanceof SportlinkApi ? x : new SportlinkApi({ log: m => logger?.verbose?.(m) }));
 
 /**
  * Parse functions API response
@@ -201,6 +206,18 @@ function parseFreeFieldsResponse(data, knvbId) {
  * @returns {Promise<{knvb_id: string, freescout_id: number|null, vog_datum: string|null, has_financial_block: number, photo_url: string|null, photo_date: string|null}|null>}
  */
 async function fetchMemberDataFromOtherPage(page, knvbId, logger, { strict = false } = {}) {
+  // Direct path (no browser): the endpoints the /other tab fires.
+  if (!isPlaywrightPage(page)) {
+    const api = resolveApi(page, logger);
+    try {
+      return await fetchMemberDataFromOtherPageDirect(api, knvbId, logger);
+    } catch (err) {
+      if (strict) throw err;
+      logger?.verbose?.(`  No other-page data captured (direct: ${err.message})`);
+      return null;
+    }
+  }
+
   const otherUrl = `https://club.sportlink.com/member/member-details/${knvbId}/other`;
 
   // Set up promises BEFORE navigation (existing pattern)
@@ -333,6 +350,17 @@ function parseInvoiceInfoResponse(data) {
  * @returns {Promise<Object|null>} - Combined invoice data or null
  */
 async function fetchMemberFinancialData(page, knvbId, logger) {
+  // Direct path (no browser): the endpoints the /financial tab fires.
+  if (!isPlaywrightPage(page)) {
+    const api = resolveApi(page, logger);
+    try {
+      return await fetchMemberFinancialDataDirect(api, knvbId, logger);
+    } catch (err) {
+      logger?.verbose?.(`  No financial API responses captured (direct: ${err.message})`);
+      return null;
+    }
+  }
+
   const financialUrl = `https://club.sportlink.com/member/member-details/${knvbId}/financial`;
 
   // Set up promises BEFORE navigation to capture API responses
@@ -410,7 +438,79 @@ async function fetchMemberFinancialData(page, knvbId, logger) {
  * @param {Object} logger - Logger instance
  * @returns {Promise<Object|null>} - Flat member object in SearchMembers-style format, or null
  */
+/** Shared validation + mapping for the /general endpoints (browser and direct paths). */
+function buildGeneralMember(knvbId, { personData, communicationData, addressesData, parentalInfoData }, { strict = false, logger } = {}) {
+  if (!personData && !communicationData && !addressesData && !parentalInfoData) {
+    logger?.verbose?.(`  No general API responses captured`);
+    return null;
+  }
+
+  if (strict && (personData?.Person?.PublicPersonId !== knvbId
+    || !['FirstName', 'LastName', 'DateOfBirth'].every(key => Object.hasOwn(personData.Person, key))
+    || !['Email1', 'Email2'].every(key => Object.hasOwn(communicationData?.Communication || {}, key))
+    || !Object.hasOwn(addressesData || {}, 'Address')
+    || !['EmailAddressParent1', 'EmailAddressParent2'].every(key => Object.hasOwn(parentalInfoData || {}, key)))) {
+    throw new Error('Incomplete general/parent response; person and parent coverage not confirmed');
+  }
+
+  // Map to flat SearchMembers-style object
+  const person = personData?.Person || {};
+  const comm = communicationData?.Communication || {};
+  const addr = Array.isArray(addressesData?.Address) ? addressesData.Address[0] || {} : addressesData?.Address || {};
+  const parent = parentalInfoData || {};
+
+  return {
+    PublicPersonId: person.PublicPersonId || knvbId,
+    FirstName: person.FirstName || null,
+    Infix: person.Infix || null,
+    LastName: person.LastName || null,
+    GenderCode: person.GenderCode || null,
+    DateOfBirth: person.DateOfBirth || null,
+    MemberSince: person.MemberSince || null,
+    DateOfPassing: person.DateOfPassing || null,
+    TypeOfMemberDescription: person.TypeOfMemberDescription || null,
+    Email: comm.Email1 || null,
+    Email2: comm.Email2 || null,
+    Mobile: comm.Mobile1 || null,
+    Mobile2: comm.Mobile2 || null,
+    Telephone: comm.Telephone1 || null,
+    Telephone2: comm.Telephone2 || null,
+    StreetName: addr.StreetName || null,
+    AddressNumber: addr.AddressNumber || null,
+    AddressNumberAppendix: addr.AddressNumberAppendix || null,
+    ZipCode: addr.ZipCode || null,
+    City: addr.City || null,
+    CountryCode: addr.CountryCode || null,
+    CountryName: addr.CountryName || null,
+    NameParent1: parent.NameParent1 || null,
+    TelephoneParent1: parent.TelephoneParent1 || null,
+    EmailAddressParent1: parent.EmailAddressParent1 || null,
+    NameParent2: parent.NameParent2 || null,
+    TelephoneParent2: parent.TelephoneParent2 || null,
+    EmailAddressParent2: parent.EmailAddressParent2 || null
+  };
+}
+
 async function fetchMemberGeneralData(page, knvbId, logger, { strict = false } = {}) {
+  // Direct path (no browser): same endpoints the /general tab fires.
+  if (!isPlaywrightPage(page)) {
+    const api = resolveApi(page, logger);
+    const calls = [
+      ['personData', () => api.call('member/persondata/MemberPersonData', { params: { PublicPersonId: knvbId } })],
+      ['communicationData', () => api.call('member/persondata/MemberCommunication', { params: { PublicPersonId: knvbId } })],
+      ['addressesData', () => api.call('member/persondata/MemberAddresses', { params: { PublicPersonId: knvbId } })],
+      ['parentalInfoData', () => api.call('member/MemberParentalInfo', { params: { PublicPersonId: knvbId } })],
+    ];
+    const settled = await Promise.allSettled(calls.map(([, fn]) => fn()));
+    if (strict) {
+      const failed = settled.find(r => r.status === 'rejected');
+      if (failed) throw failed.reason;
+    }
+    const data = {};
+    calls.forEach(([key], i) => { data[key] = settled[i].status === 'fulfilled' ? settled[i].value : null; });
+    return buildGeneralMember(knvbId, data, { strict, logger });
+  }
+
   const generalUrl = `https://club.sportlink.com/member/member-details/${knvbId}/general`;
 
   // Set up promises BEFORE navigation to capture API responses
@@ -474,50 +574,7 @@ async function fetchMemberGeneralData(page, knvbId, logger, { strict = false } =
     return null;
   }
 
-  if (strict && (personData?.Person?.PublicPersonId !== knvbId
-    || !['FirstName', 'LastName', 'DateOfBirth'].every(key => Object.hasOwn(personData.Person, key))
-    || !['Email1', 'Email2'].every(key => Object.hasOwn(communicationData?.Communication || {}, key))
-    || !Object.hasOwn(addressesData || {}, 'Address')
-    || !['EmailAddressParent1', 'EmailAddressParent2'].every(key => Object.hasOwn(parentalInfoData || {}, key)))) {
-    throw new Error('Incomplete general/parent response; person and parent coverage not confirmed');
-  }
-
-  // Map to flat SearchMembers-style object
-  const person = personData?.Person || {};
-  const comm = communicationData?.Communication || {};
-  const addr = Array.isArray(addressesData?.Address) ? addressesData.Address[0] || {} : addressesData?.Address || {};
-  const parent = parentalInfoData || {};
-
-  return {
-    PublicPersonId: person.PublicPersonId || knvbId,
-    FirstName: person.FirstName || null,
-    Infix: person.Infix || null,
-    LastName: person.LastName || null,
-    GenderCode: person.GenderCode || null,
-    DateOfBirth: person.DateOfBirth || null,
-    MemberSince: person.MemberSince || null,
-    DateOfPassing: person.DateOfPassing || null,
-    TypeOfMemberDescription: person.TypeOfMemberDescription || null,
-    Email: comm.Email1 || null,
-    Email2: comm.Email2 || null,
-    Mobile: comm.Mobile1 || null,
-    Mobile2: comm.Mobile2 || null,
-    Telephone: comm.Telephone1 || null,
-    Telephone2: comm.Telephone2 || null,
-    StreetName: addr.StreetName || null,
-    AddressNumber: addr.AddressNumber || null,
-    AddressNumberAppendix: addr.AddressNumberAppendix || null,
-    ZipCode: addr.ZipCode || null,
-    City: addr.City || null,
-    CountryCode: addr.CountryCode || null,
-    CountryName: addr.CountryName || null,
-    NameParent1: parent.NameParent1 || null,
-    TelephoneParent1: parent.TelephoneParent1 || null,
-    EmailAddressParent1: parent.EmailAddressParent1 || null,
-    NameParent2: parent.NameParent2 || null,
-    TelephoneParent2: parent.TelephoneParent2 || null,
-    EmailAddressParent2: parent.EmailAddressParent2 || null
-  };
+  return buildGeneralMember(knvbId, { personData, communicationData, addressesData, parentalInfoData }, { strict, logger });
 }
 
 /**
@@ -525,6 +582,18 @@ async function fetchMemberGeneralData(page, knvbId, logger, { strict = false } =
  * Captures both MemberFunctions and MemberCommittees API responses
  */
 async function fetchMemberFunctions(page, knvbId, logger, { strict = false } = {}) {
+  // Direct path (no browser): the two endpoints the /functions tab fires.
+  if (!isPlaywrightPage(page)) {
+    const api = resolveApi(page, logger);
+    try {
+      return await fetchMemberFunctionsDirect(api, knvbId, logger);
+    } catch (err) {
+      if (strict) throw err;
+      logger?.verbose?.(`  No functions/committees captured (direct: ${err.message})`);
+      return null;
+    }
+  }
+
   const functionsUrl = `https://club.sportlink.com/member/member-details/${knvbId}/functions`;
 
   // Set up promises to wait for both responses
@@ -597,7 +666,21 @@ async function fetchMemberFunctions(page, knvbId, logger, { strict = false } = {
  * @param {Object} logger - Logger instance
  * @returns {Promise<Array>} Array of Team entries
  */
-async function fetchMemberTeamMemberships(page, knvbId, logger, { strict = false, retryPanel = true } = {}) {
+/**
+ * Fetch team memberships for a single member (ShowInactive=true).
+ * Uses the direct API by default; pass a Playwright `page` to keep the browser path.
+ */
+async function fetchMemberTeamMemberships(pageOrApi, knvbId, logger, { strict = false, retryPanel = true, direct } = {}) {
+  const isPage = pageOrApi && typeof pageOrApi.goto === 'function';
+  if (direct !== false && !isPage) {
+    const api = pageOrApi instanceof SportlinkApi ? pageOrApi : new SportlinkApi({ log: logger?.verbose?.bind(logger?.verbose) });
+    const data = await api.call('member/team/MemberTeams', { params: { PublicPersonId: knvbId, ShowInactive: true } });
+    if (strict && !Array.isArray(data?.Team)) throw new Error('MemberTeams response has no explicit Team array');
+    const teams = Array.isArray(data?.Team) ? data.Team : [];
+    logger?.verbose?.(`  Found ${teams.length} team membership row(s)`);
+    return teams;
+  }
+  const page = pageOrApi;
   const membershipsUrl = `https://club.sportlink.com/member/member-details/${knvbId}/memberships`;
 
   // The showInactive toggle is rendered asynchronously by the SPA after the
@@ -788,6 +871,68 @@ function selectDailyCoverageMembers(members, now = new Date()) {
  * @param {Object} [options.page] - Shared Playwright page (already logged in). If provided, skips browser launch and login.
  * @returns {Promise<{success: boolean, total: number, downloaded: number, functionsCount: number, committeesCount: number, errors: Array}>}
  */
+/**
+ * Direct-API equivalents of the per-member fetchers (no browser).
+ * Return the same shapes the parsers consume.
+ */
+async function fetchMemberFunctionsDirect(api, knvbId, logger) {
+  const [functionsData, committeesData] = await api.callAll([
+    { endpoint: 'member/function/MemberFunctions', opts: { params: { PublicPersonId: knvbId } } },
+    { endpoint: 'member/function/MemberCommittees', opts: { params: { PublicPersonId: knvbId } } },
+  ]);
+  if (!Array.isArray(functionsData?.Function) || !Array.isArray(committeesData?.Committee)) {
+    throw new Error('Incomplete functions/committees response; empty results must be explicit arrays');
+  }
+  return {
+    MemberFunctions: functionsData,
+    MemberCommittees: committeesData,
+    snapshot_complete: { functions: true, committees: true },
+  };
+}
+
+async function fetchMemberDataFromOtherPageDirect(api, knvbId, logger) {
+  const [freeFieldsData, memberHeaderData] = await api.callAll([
+    { endpoint: 'member/remarks/MemberFreeFields', opts: { params: { PublicPersonId: knvbId } } },
+    { endpoint: 'member/MemberHeader', opts: { params: { PublicPersonId: knvbId } } },
+  ]);
+  if (!freeFieldsData?.FreeFields || !Object.hasOwn(freeFieldsData.FreeFields.Remarks8 || {}, 'Value')) {
+    throw new Error('Incomplete MemberFreeFields/MemberHeader response; VOG coverage not confirmed');
+  }
+  const freeFieldsResult = freeFieldsData ? parseFreeFieldsResponse(freeFieldsData, knvbId) : null;
+  const memberHeaderResult = memberHeaderData ? parseMemberHeaderResponse(memberHeaderData, knvbId) : null;
+  if (!freeFieldsResult && !memberHeaderResult) return null;
+  return {
+    knvb_id: knvbId,
+    freescout_id: freeFieldsResult?.freescout_id ?? null,
+    vog_datum: freeFieldsResult?.vog_datum ?? null,
+    remark1: freeFieldsResult?.remark1 ?? null,
+    remark2: freeFieldsResult?.remark2 ?? null,
+    remark3: freeFieldsResult?.remark3 ?? null,
+    remark4: freeFieldsResult?.remark4 ?? null,
+    remark5: freeFieldsResult?.remark5 ?? null,
+    remark6: freeFieldsResult?.remark6 ?? null,
+    remark7: freeFieldsResult?.remark7 ?? null,
+    remark8: freeFieldsResult?.remark8 ?? null,
+    has_financial_block: memberHeaderResult?.has_financial_block ?? 0,
+    photo_url: memberHeaderResult?.photo_url ?? null,
+    photo_date: memberHeaderResult?.photo_date ?? null,
+  };
+}
+
+async function fetchMemberFinancialDataDirect(api, knvbId, logger) {
+  const [addressData, infoData] = await api.callAll([
+    { endpoint: 'member/financial/MemberPaymentInvoiceAddress', opts: { params: { PublicPersonId: knvbId } } },
+    { endpoint: 'member/financial/MemberPaymentInvoiceInformation', opts: { params: { PublicPersonId: knvbId } } },
+  ]);
+  if (!addressData && !infoData) return null;
+  const result = {
+    knvb_id: knvbId,
+    ...(addressData ? parseInvoiceAddressResponse(addressData) : {}),
+    ...(infoData ? parseInvoiceInfoResponse(infoData) : {}),
+  };
+  return result;
+}
+
 async function runFunctionsDownload(options = {}) {
   const { logger: providedLogger, verbose = false, withInvoice = false, recentOnly = true, days = 2, page: sharedPage, onProgress = null } = options;
   const logger = providedLogger || createSyncLogger({ verbose });
@@ -894,16 +1039,37 @@ async function runFunctionsDownload(options = {}) {
     const logDebug = createDebugLogger();
     let session;
     let page;
+    let directApi = null;
 
     if (sharedPage) {
       page = sharedPage;
-    } else {
+    } else if (options.direct !== false) {
+      try {
+        directApi = options.api || new SportlinkApi({ log: m => logger.verbose(m) });
+        // Warm up auth once so failures surface before processing members.
+        await directApi.call('user/ClubAuthorizations');
+      } catch (err) {
+        if (options.direct === true) throw err;
+        logger.log(`Direct API unavailable (${err.message}); falling back to browser path`);
+        directApi = null;
+      }
+    }
+
+    if (!directApi && !sharedPage) {
       session = new SportlinkSession({ logger });
       page = await session.getPage();
       page.on('request', r => logDebug('>>', r.method(), r.url()));
       page.on('response', r => logDebug('<<', r.status(), r.url()));
     }
 
+    // Per-member fetchers: direct API when available, browser capture otherwise.
+    const fetchFn = {
+      functions: id => directApi ? fetchMemberFunctionsDirect(directApi, id, logger) : fetchMemberFunctions(page, id, logger),
+      other: id => directApi ? fetchMemberDataFromOtherPageDirect(directApi, id, logger) : fetchMemberDataFromOtherPage(page, id, logger),
+      financial: id => directApi ? fetchMemberFinancialDataDirect(directApi, id, logger) : fetchMemberFinancialData(page, id, logger),
+    };
+
+    let memberProcessed = 0;
     const allFunctions = [];
     const allCommittees = [];
     const allFreeFields = [];
@@ -912,79 +1078,92 @@ async function runFunctionsDownload(options = {}) {
     const successfulFunctionMembers = new Set();
     const successfulCommitteeMembers = new Set();
 
-    try {
-      // Process each member
-      for (let i = 0; i < members.length; i++) {
-        const member = members[i];
-        logger.verbose(`Processing ${i + 1}/${members.length}: ${member.knvb_id}`);
-        if (onProgress) {
-          onProgress({ current: i + 1, total: members.length, label: member.knvb_id });
-        }
+    const processMember = async (member) => {
+      memberProcessed++;
+      logger.verbose(`Processing ${memberProcessed}/${members.length}: ${member.knvb_id}`);
+      if (onProgress) {
+        onProgress({ current: memberProcessed, total: members.length, label: member.knvb_id });
+      }
 
-        try {
-          const data = await fetchMemberFunctions(page, member.knvb_id, logger);
+      try {
+        const data = await fetchFn.functions(member.knvb_id);
 
-          if (data) {
-            const parsed = parseFunctionsResponse(data, member.knvb_id);
+        if (data) {
+          const parsed = parseFunctionsResponse(data, member.knvb_id);
 
-            if (data.snapshot_complete?.functions) {
-              successfulFunctionMembers.add(member.knvb_id);
-            }
-            if (data.snapshot_complete?.committees) {
-              successfulCommitteeMembers.add(member.knvb_id);
-            }
+          if (data.snapshot_complete?.functions) {
+            successfulFunctionMembers.add(member.knvb_id);
+          }
+          if (data.snapshot_complete?.committees) {
+            successfulCommitteeMembers.add(member.knvb_id);
+          }
 
-            if (parsed.functions.length > 0 || parsed.committees.length > 0) {
-              allFunctions.push(...parsed.functions);
-              allCommittees.push(...parsed.committees);
+          if (parsed.functions.length > 0 || parsed.committees.length > 0) {
+            allFunctions.push(...parsed.functions);
+            allCommittees.push(...parsed.committees);
 
-              // Collect unique committee names
-              parsed.committees.forEach(c => uniqueCommitteeNames.add(c.committee_name));
+            // Collect unique committee names
+            parsed.committees.forEach(c => uniqueCommitteeNames.add(c.committee_name));
 
-              result.downloaded++;
-              logger.verbose(`  Found ${parsed.functions.length} functions, ${parsed.committees.length} committees`);
-            } else {
-              result.skipped++;
-              logger.verbose(`  No functions or committees found`);
-            }
+            result.downloaded++;
+            logger.verbose(`  Found ${parsed.functions.length} functions, ${parsed.committees.length} committees`);
           } else {
             result.skipped++;
-            logger.verbose(`  No data returned`);
+            logger.verbose(`  No functions or committees found`);
           }
-
-          // Fetch free fields and MemberHeader data from /other tab for ALL members
-          // This captures VOG certificates, FreeScout IDs, and financial blocks
-          // regardless of whether the member has functions/committees
-          logger.verbose(`  Fetching member data from /other page...`);
-          const memberData = await fetchMemberDataFromOtherPage(page, member.knvb_id, logger);
-          const hasAnyRemark = memberData && [
-            memberData.remark1, memberData.remark2, memberData.remark3, memberData.remark4,
-            memberData.remark5, memberData.remark6, memberData.remark7, memberData.remark8
-          ].some(Boolean);
-          if (memberData && (memberData.freescout_id || memberData.vog_datum || memberData.has_financial_block || memberData.photo_url || hasAnyRemark)) {
-            allFreeFields.push(memberData);
-            logger.verbose(`  Found FreeScout ID: ${memberData.freescout_id || 'none'}, VOG datum: ${memberData.vog_datum || 'none'}, Financial block: ${memberData.has_financial_block}`);
-          }
-
-          // Fetch invoice data from /financial tab (only when --with-invoice flag is set)
-          // This is slow (adds ~1-2s per member) so we run it monthly
-          if (withInvoice) {
-            logger.verbose(`  Fetching invoice data from /financial page...`);
-            const invoiceData = await fetchMemberFinancialData(page, member.knvb_id, logger);
-            if (invoiceData) {
-              // Always store invoice data - we track is_default to know if custom address is set
-              allInvoiceData.push(invoiceData);
-            }
-          }
-        } catch (error) {
-          result.errors.push({ knvb_id: member.knvb_id, message: error.message });
-          logger.verbose(`  Error: ${error.message}`);
+        } else {
+          result.skipped++;
+          logger.verbose(`  No data returned`);
         }
 
-        // Random delay between members to avoid rate limiting
-        if (i < members.length - 1) {
-          const delay = 500 + Math.random() * 1000;
-          await new Promise(r => setTimeout(r, delay));
+        // Free fields + MemberHeader for ALL members (VOG, FreeScout, financial block)
+        logger.verbose(`  Fetching member data from /other page...`);
+        const memberData = await fetchFn.other(member.knvb_id);
+        const hasAnyRemark = memberData && [
+          memberData.remark1, memberData.remark2, memberData.remark3, memberData.remark4,
+          memberData.remark5, memberData.remark6, memberData.remark7, memberData.remark8
+        ].some(Boolean);
+        if (memberData && (memberData.freescout_id || memberData.vog_datum || memberData.has_financial_block || memberData.photo_url || hasAnyRemark)) {
+          allFreeFields.push(memberData);
+          logger.verbose(`  Found FreeScout ID: ${memberData.freescout_id || 'none'}, VOG datum: ${memberData.vog_datum || 'none'}, Financial block: ${memberData.has_financial_block}`);
+        }
+
+        // Invoice data (only when --with-invoice flag is set)
+        if (withInvoice) {
+          logger.verbose(`  Fetching invoice data from /financial page...`);
+          const invoiceData = await fetchFn.financial(member.knvb_id);
+          if (invoiceData) {
+            // Always store invoice data - we track is_default to know if custom address is set
+            allInvoiceData.push(invoiceData);
+          }
+        }
+      } catch (error) {
+        result.errors.push({ knvb_id: member.knvb_id, message: error.message });
+        logger.verbose(`  Error: ${error.message}`);
+      }
+    };
+
+    try {
+      if (directApi) {
+        // Direct API: bounded concurrency pool (browser path stays sequential).
+        const poolSize = Math.min(8, members.length);
+        let next = 0;
+        const workers = Array.from({ length: poolSize }, async () => {
+          while (next < members.length) {
+            const index = next++;
+            await processMember(members[index]);
+          }
+        });
+        await Promise.all(workers);
+      } else {
+        for (let i = 0; i < members.length; i++) {
+          await processMember(members[i]);
+
+          // Random delay between members to avoid rate limiting
+          if (i < members.length - 1) {
+            const delay = 500 + Math.random() * 1000;
+            await new Promise(r => setTimeout(r, delay));
+          }
         }
       }
     } finally {
@@ -1071,9 +1250,12 @@ module.exports = {
   loginToSportlink,
   fetchMemberGeneralData,
   fetchMemberFunctions,
+  fetchMemberFunctionsDirect,
   fetchMemberTeamMemberships,
   fetchMemberDataFromOtherPage,
+  fetchMemberDataFromOtherPageDirect,
   fetchMemberFinancialData,
+  fetchMemberFinancialDataDirect,
   parseFunctionsResponse,
   storeMemberFunctionSnapshots,
   parseFreeFieldsResponse,

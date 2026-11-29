@@ -6,6 +6,7 @@ const { formatDuration, formatTimestamp } = require('../lib/utils');
 const { RunTracker } = require('../lib/run-tracker');
 const { runPipelineCli } = require('../lib/pipeline-cli');
 const { SportlinkSession } = require('../lib/sportlink-session');
+const { SportlinkApi } = require('../lib/sportlink-api');
 const { rondoClubRequest } = require('../lib/rondo-club-client');
 const { openDb: openRondoClubDb, bulkSetVolunteerStatus } = require('../lib/rondo-club-db');
 const { runDownload } = require('../steps/download-data-from-sportlink');
@@ -217,18 +218,20 @@ async function runPeopleSync(options = {}) {
     reverseSync: { synced: 0, failed: 0, errors: [], results: [] } // disabled, kept for summary compat
   };
 
-  // Shared Sportlink browser session — reused across member download + photo download
+  // Direct Sportlink API client (default for the read steps) + browser session
+  // as fallback (onboarding source checks and step-level browser fallbacks).
+  const sportlinkApi = new SportlinkApi({ log: m => logger.verbose(m) });
   const sportlinkSession = new SportlinkSession({ logger, verbose });
 
   try {
-    // Step 1: Download from Sportlink (uses shared session)
+    // Step 1: Download from Sportlink (direct API; browser fallback inside the step)
     logger.verbose('Starting download from Sportlink...');
     const downloadStepId = tracker.startStep('sportlink-download');
-    let sportlinkPage;
+    let downloadResult;
     try {
-      sportlinkPage = await sportlinkSession.getPage();
-    } catch (loginErr) {
-      const errorMsg = `Sportlink login failed: ${loginErr.message}`;
+      downloadResult = await runDownload({ logger, verbose, api: sportlinkApi });
+    } catch (downloadErr) {
+      const errorMsg = `Sportlink download failed: ${downloadErr.message}`;
       logger.error(errorMsg);
       tracker.endStep(downloadStepId, { outcome: 'failure' });
       tracker.recordError({
@@ -240,14 +243,10 @@ async function runPeopleSync(options = {}) {
       stats.completedAt = formatTimestamp();
       stats.duration = formatDuration(Date.now() - startTime);
       printSummary(logger, stats);
-      // Close any partially-initialized browser session so the Node process can exit.
-      // Without this, the Chromium subprocess keeps the event loop alive and the
-      // .sync-people.lock flock is held indefinitely, blocking every subsequent cron run.
       await sportlinkSession.close();
       logger.close();
       return { success: false, stats, error: errorMsg };
     }
-    const downloadResult = await runDownload({ logger, verbose, page: sportlinkPage, session: sportlinkSession });
 
     if (!downloadResult.success) {
       const errorMsg = downloadResult.error || 'Download failed';
@@ -276,7 +275,7 @@ async function runPeopleSync(options = {}) {
     // death-date reconciliation without re-importing all former-member data.
     let inactiveMembers = [];
     const inactiveDownloadStepId = tracker.startStep('sportlink-inactive-download');
-    const inactiveResult = await runDownloadInactive({ logger, verbose, page: sportlinkPage });
+    const inactiveResult = await runDownloadInactive({ logger, verbose, api: sportlinkApi });
     if (inactiveResult.success) {
       inactiveMembers = inactiveResult.members;
       stats.deceased.inactiveDownloaded = inactiveResult.memberCount;
@@ -371,14 +370,13 @@ async function runPeopleSync(options = {}) {
         logger,
         refreshSources: async () => {
           const activeResult = await runDownload({
-            logger, verbose, page: await sportlinkSession.getPage(), session: sportlinkSession
+            logger, verbose, api: sportlinkApi
           });
           if (!activeResult.success || activeResult.sourceComplete !== true) {
             throw new Error('Active Sportlink refresh incomplete; former-member cleanup skipped');
           }
-          // The active download can reauthenticate and replace the session page.
           const inactiveResult = await runDownloadInactive({
-            logger, verbose, page: await sportlinkSession.getPage()
+            logger, verbose, api: sportlinkApi
           });
           return { activeResult, inactiveResult };
         }
@@ -554,9 +552,7 @@ async function runPeopleSync(options = {}) {
     logger.verbose('Downloading photos from Sportlink...');
     const photoDownloadStepId = tracker.startStep('photo-download');
     try {
-      // Reuse the shared Sportlink page — already logged in from step 1
-      const photoPage = sportlinkSession.isActive ? await sportlinkSession.getPage() : undefined;
-      const photoDownloadResult = await runPhotoDownload({ logger, verbose, page: photoPage });
+      const photoDownloadResult = await runPhotoDownload({ logger, verbose, api: sportlinkApi });
 
       stats.photos.downloaded = photoDownloadResult.downloaded;
       stats.photos.pending = photoDownloadResult.total - photoDownloadResult.downloaded;

@@ -4,6 +4,24 @@ const { openDb, upsertCases, getCaseCount } = require('../lib/discipline-db');
 const { createSyncLogger } = require('../lib/logger');
 const { SportlinkSession } = require('../lib/sportlink-session');
 const { createLoggerAdapter, createDebugLogger, isDebugEnabled } = require('../lib/log-adapters');
+const { SportlinkApi } = require('../lib/sportlink-api');
+const { fetchDisciplineCases } = require('../lib/sportlink-operations');
+
+/** Direct-API discipline-cases download (no browser). */
+async function runDownloadDirect(options = {}, log = () => {}) {
+  const api = options.api || new SportlinkApi({ log });
+  const cases = await fetchDisciplineCases(api);
+  const db = openDb();
+  let caseCount = 0;
+  try {
+    if (cases.length > 0) upsertCases(db, cases);
+    caseCount = getCaseCount(db);
+  } finally {
+    db.close();
+  }
+  log(`Downloaded ${cases.length} discipline cases (direct API)`);
+  return { success: true, caseCount };
+}
 
 /**
  * Download discipline case data from Sportlink
@@ -15,8 +33,19 @@ const { createLoggerAdapter, createDebugLogger, isDebugEnabled } = require('../l
  */
 async function runDownload(options = {}) {
   const { logger, verbose = false, page: sharedPage } = options;
-
   const { log, verbose: logVerbose, error: logError } = createLoggerAdapter({ logger, verbose });
+
+  // Direct-API path (default). Browser path is kept as fallback:
+  // pass `direct: false` or a shared `page` to use it.
+  if (options.direct === true || (options.direct !== false && !sharedPage)) {
+    try {
+      return await runDownloadDirect({ ...options, logger }, logVerbose);
+    } catch (err) {
+      if (options.direct === true) throw err;
+      logError(`Direct API failed (${err.message}); falling back to browser path`);
+    }
+  }
+
   const logDebug = createDebugLogger();
 
   let session;
@@ -210,7 +239,7 @@ async function runDownload(options = {}) {
   }
 }
 
-module.exports = { runDownload };
+module.exports = { runDownload, runDownloadDirect };
 
 // CLI entry point
 if (require.main === module) {

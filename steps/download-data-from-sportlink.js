@@ -5,6 +5,30 @@ const path = require('path');
 const { openDb, insertSportlinkRun } = require('../lib/laposta-db');
 const { SportlinkSession, invalidateCachedSession } = require('../lib/sportlink-session');
 const { createLoggerAdapter, createDebugLogger, isDebugEnabled } = require('../lib/log-adapters');
+const { SportlinkApi } = require('../lib/sportlink-api');
+const { SearchMembersClient } = require('../lib/sportlink-operations');
+
+/** Direct-API member list download (no browser). */
+async function runDownloadDirect(options = {}, log = () => {}) {
+  const api = options.api || new SportlinkApi({ log });
+  const search = new SearchMembersClient(api);
+  const members = await search.search({ includeInactive: false });
+  if (!Array.isArray(members) || members.some(member => !member?.PublicPersonId)) {
+    throw new Error('SearchMembers returned an incomplete member list');
+  }
+  const mergedMembers = Array.from(new Map(members.map(m => [m.PublicPersonId, m])).values());
+  const memberCount = mergedMembers.length;
+  const sourceComplete = true;
+  const observedAt = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const db = openDb();
+  try {
+    insertSportlinkRun(db, JSON.stringify({ Members: mergedMembers, SourceComplete: sourceComplete, ObservedAt: observedAt }));
+  } finally {
+    db.close();
+  }
+  log(`Downloaded ${memberCount} members from Sportlink (direct API)`);
+  return { success: true, memberCount, sourceComplete, members: mergedMembers, observedAt };
+}
 
 /**
  * Save a screenshot + HTML snapshot of the current page to debug/, named with
@@ -42,9 +66,20 @@ async function captureSportlinkDebug(page, label, log) {
  */
 async function runDownload(options = {}) {
   const { logger, verbose = false, page: sharedPage, session: sharedSession } = options;
-  const ownsSession = !sharedPage;
-
   const { log, verbose: logVerbose, error: logError } = createLoggerAdapter({ logger, verbose });
+
+  // Direct-API path (default). Browser path is kept as fallback:
+  // pass `direct: false` or a shared `page` to use it.
+  if (options.direct === true || (options.direct !== false && !sharedPage)) {
+    try {
+      return await runDownloadDirect({ ...options, api: options.api }, logVerbose);
+    } catch (err) {
+      if (options.direct === true) throw err; // explicit direct: no browser fallback
+      logError(`Direct API failed (${err.message}); falling back to browser path`);
+    }
+  }
+
+  const ownsSession = !sharedPage;
   const logDebug = createDebugLogger();
 
   // When a shared page is provided, skip browser launch and login.
@@ -233,7 +268,7 @@ async function runDownload(options = {}) {
   }
 }
 
-module.exports = { runDownload };
+module.exports = { runDownload, runDownloadDirect };
 
 // CLI entry point
 if (require.main === module) {

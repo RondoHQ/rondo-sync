@@ -63,24 +63,31 @@ test('simultaneous uncached lookups are bounded and failures do not expose trans
   await directory.close();
 });
 
-test('bootstrap uses only the SPA JSON request, allowlists auth headers, and never reads HTML tables', async () => {
-  let target;
-  const sourceResponse = { url: () => 'https://club.sportlink.com/navajo/entity/common/clubweb/maintenance/addressbook/SearchClubFilter', status: () => 200, request: () => ({ method: () => 'GET', allHeaders: async () => ({ authorization: 'private', ':authority': 'ignored', cookie: 'ignored', 'x-navajo-entity': 'entity', baggage: 'ignored' }) }) };
-  const page = { waitForResponse: async predicate => { assert.ok(predicate(sourceResponse)); return sourceResponse; }, goto: async url => { target = url; } };
-  const directory = new ClubDirectory({ sessionFactory: () => ({ getPage: async () => page, close: async () => {} }) });
-  await directory.bootstrap(); assert.equal(target, 'https://club.sportlink.com/communication/address-book/clubs');
-  assert.deepEqual(directory.headers, { authorization: 'private', 'x-navajo-entity': 'entity' }); await directory.close();
+test('bootstrap prepares direct API auth without a browser session', async () => {
+  const directory = new ClubDirectory();
+  const calls = [];
+  directory.api = { close: async () => {}, call: async (endpoint, opts) => { calls.push({ endpoint, opts }); return { Items: [] }; } };
+  try {
+    await directory.bootstrap();
+    assert.equal(directory.headers.authorization, 'direct');
+    assert.equal(directory.page, null);
+    // read() goes straight to the Navajo JSON API via the token client
+    await directory.read('ClubSearchList', { ClubName: 'a&evil=true' });
+    assert.equal(calls[0].endpoint, 'maintenance/addressbook/ClubSearchList');
+    assert.deepEqual(calls[0].opts.params, { ClubName: 'a&evil=true' });
+  } finally { await directory.close(); }
 });
 
-test('JSON requests stay on the fixed host, do not redirect, and retry authentication once only', async () => {
-  const directory = new ClubDirectory(); let logins = 0; let calls = 0;
-  directory.session = { relogin: async () => { logins++; }, close: async () => {} };
-  directory.bootstrap = async () => { directory.headers = { authorization: 'private' }; };
-  directory.page = { request: { get: async (url, options) => { const u = new URL(url); assert.equal(u.origin, 'https://club.sportlink.com'); assert.equal(options.maxRedirects, 0); assert.equal(u.searchParams.get('ClubName'), 'a&evil=true'); calls++; return { status: () => calls === 1 ? 401 : 200, ok: () => calls > 1, json: async () => ({ Items: [] }) }; } } };
-  assert.deepEqual(await directory.read('ClubSearchList', { ClubName: 'a&evil=true' }), { Items: [] }); assert.equal(logins, 1); assert.equal(calls, 2);
+test('JSON errors map to stable directory errors: 401 = expired session, other = unavailable', async () => {
+  const directory = new ClubDirectory();
+  const err401 = Object.assign(new Error('unauthorized'), { status: 401 });
+  const err500 = Object.assign(new Error('boom'), { status: 500 });
+  directory.api = { close: async () => {}, call: async () => { throw err401; } };
+  await assert.rejects(directory.read('ClubSearchList', {}), error => error.statusCode === 502 && /verlopen/.test(error.message));
+  directory.api = { close: async () => {}, call: async () => { throw err500; } };
+  await assert.rejects(directory.read('ClubSearchList', {}), error => error.statusCode === 502 && /niet beschikbaar/.test(error.message) && !error.message.includes('boom'));
   await assert.rejects(directory.read('UserInfo', {}), { statusCode: 400 });
-  directory.page.request.get = async () => ({ status: () => 403, ok: () => false });
-  await assert.rejects(directory.read('ClubSearchList', {}), { statusCode: 502 }); assert.equal(logins, 1); await directory.close();
+  await directory.close();
 });
 
 test('HTTP routes enforce the existing API key and redact unexpected errors', async () => {

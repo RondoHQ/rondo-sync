@@ -8,6 +8,92 @@ const {
 } = require('../lib/rondo-club-db');
 const { SportlinkSession } = require('../lib/sportlink-session');
 const { createLoggerAdapter, createDebugLogger, isDebugEnabled } = require('../lib/log-adapters');
+const { SportlinkApi } = require('../lib/sportlink-api');
+const { fetchTeamLists, fetchTeamRoster } = require('../lib/sportlink-operations');
+
+/** Direct-API team download (no browser). Same result shape as the browser path. */
+async function runTeamDownloadDirect(options = {}, logVerbose = () => {}) {
+  const api = options.api || new SportlinkApi({ log: logVerbose });
+  const { unionTeams, clubTeams } = await fetchTeamLists(api);
+
+  const teamRecords = unionTeams.map(team => ({
+    team_name: team.TeamName || team.Name || '',
+    sportlink_id: team.PublicTeamId || '',
+    team_code: team.TeamCode || '',
+    game_activity: team.GameActivityDescription || '',
+    gender: team.Gender || '',
+    player_count: 0,
+    staff_count: 0,
+    source: 'union'
+  })).filter(t => t.team_name && t.sportlink_id);
+
+  const filteredClubTeams = clubTeams.filter(team => !team.HasUnionTeamConnection);
+  const clubTeamRecords = filteredClubTeams.map(team => ({
+    team_name: team.TeamName || team.Name || '',
+    sportlink_id: team.PublicTeamId || '',
+    team_code: team.TeamCode || '',
+    game_activity: team.GameActivityDescription || '',
+    gender: team.Gender || '',
+    player_count: 0,
+    staff_count: 0,
+    source: 'club'
+  })).filter(t => t.team_name && t.sportlink_id);
+
+  teamRecords.push(...clubTeamRecords);
+  if (teamRecords.length !== unionTeams.length + filteredClubTeams.length) {
+    throw new Error('Team snapshot contains missing names or Sportlink IDs');
+  }
+  const currentSportlinkIds = teamRecords.map(team => team.sportlink_id);
+
+  if (teamRecords.length === 0) {
+    return { success: true, teamCount: 0, memberCount: 0, currentSportlinkIds };
+  }
+  if (options.rosters === false) {
+    return { success: true, teamCount: teamRecords.length, memberCount: 0, currentSportlinkIds };
+  }
+
+  const allMembers = [];
+  let totalMemberCount = 0;
+  // Rosters: bounded concurrency (pool lives inside SportlinkApi.callAll per team;
+  // process teams sequentially to stay gentle on the server).
+  for (const team of teamRecords) {
+    logVerbose(`Fetching roster for ${team.source} team: ${team.team_name}`);
+    const { players, staff } = await fetchTeamRoster(api, team.sportlink_id, { isUnion: team.source === 'union' });
+    for (const player of players) {
+      if (!player.PublicPersonId || !player.RoleFunctionDescription) continue;
+      allMembers.push({
+        sportlink_team_id: team.sportlink_id,
+        sportlink_person_id: player.PublicPersonId,
+        role_description: player.RoleFunctionDescription
+      });
+    }
+    team.player_count = players.length;
+    totalMemberCount += players.length;
+    for (const person of staff) {
+      if (!person.PublicPersonId || !person.FunctionDescription) continue;
+      allMembers.push({
+        sportlink_team_id: team.sportlink_id,
+        sportlink_person_id: person.PublicPersonId,
+        role_description: person.FunctionDescription
+      });
+    }
+    team.staff_count = staff.length;
+    totalMemberCount += staff.length;
+  }
+
+  const db = options.db || openDb();
+  try {
+    clearTeamMembers(db);
+    const dbTeamRecords = teamRecords.map(({ source, ...rest }) => rest);
+    if (dbTeamRecords.length > 0) upsertTeamsWithMetadata(db, dbTeamRecords);
+    if (allMembers.length > 0) upsertTeamMembers(db, allMembers);
+  } finally {
+    if (!options.db) db.close();
+  }
+  const log = (options.logger && options.logger.log) || (() => {});
+  log(`Downloaded ${teamRecords.length} teams with ${totalMemberCount} team members from Sportlink (direct API)`);
+  return { success: true, teamCount: teamRecords.length, memberCount: totalMemberCount, currentSportlinkIds };
+}
 
 /** Read all responses for one SPA page before accepting its snapshot. */
 async function readTeamPage(page, url, endpoints, session, logger, timeout = 60000) {
@@ -61,6 +147,17 @@ async function runTeamDownload(options = {}) {
 
   const { log, verbose: logVerbose, error: logError } = createLoggerAdapter({ logger, verbose });
   const logDebug = createDebugLogger();
+
+  // Direct-API path (default). Browser path is kept as fallback:
+  // pass `direct: false` or a shared `page` to use it.
+  if (options.direct === true || (options.direct !== false && !sharedPage)) {
+    try {
+      return await runTeamDownloadDirect({ ...options, logger }, logVerbose);
+    } catch (err) {
+      if (options.direct === true) throw err;
+      logError(`Direct API failed (${err.message}); falling back to browser path`);
+    }
+  }
 
   let session;
   try {
@@ -270,7 +367,7 @@ async function runTeamDownload(options = {}) {
   }
 }
 
-module.exports = { runTeamDownload };
+module.exports = { runTeamDownload, runTeamDownloadDirect, readTeamPage };
 
 // CLI entry point
 if (require.main === module) {
