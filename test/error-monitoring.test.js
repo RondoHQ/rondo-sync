@@ -1,5 +1,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+
+// These tests assert the unconfigured-monitoring contract, independent of the
+// environment the suite happens to run in (local .env or production .env).
+// Load dotenv first so the module under test doesn't re-inject the .env values.
+require('dotenv/config');
+delete process.env.GLITCHTIP_DSN;
+
 const { sanitizeEvent, captureError, flush } = require('../lib/error-monitoring');
 const { isSyncHealthy } = require('../lib/sync-health');
 const { defaultSchedules } = require('../lib/schedule-config');

@@ -5,6 +5,7 @@ const { openDb, getContactRecords } = require('../lib/sponsit-db');
 const { buildSponsorPayload, sponsorPayloadMatches, planRondoSponsorSync } = require('../lib/sponsit-rondo-sync');
 const { rondoClubRequestWithRetry, rondoClubMultipartRequest } = require('../lib/rondo-club-client');
 const { SponsitSession } = require('../lib/sponsit-session');
+const { SponsitApi } = require('../lib/sponsit-api');
 
 async function fetchRondoPeople(options = {}) {
   await rondoClubRequestWithRetry('wp/v2/users/me?_fields=id', 'GET', null, options);
@@ -280,7 +281,31 @@ async function runSponsitRondoSync(options = {}) {
     console.log(JSON.stringify(summary, null, 2));
     if (!options.apply) return { success: true, dryRun: true, summary };
     if (summary.logosImport > 0 && typeof options.downloadSponsorLogo !== 'function') {
-      sponsitSession = new SponsitSession({ logger: options.logger, verbose: options.verbose });
+      // Direct HTTP client by default; browser session remains the fallback.
+      let logoClient;
+      if (options.direct === false) {
+        logoClient = new SponsitSession({ logger: options.logger, verbose: options.verbose });
+      } else {
+        logoClient = new SponsitApi({ logger: options.logger, verbose: options.verbose });
+      }
+      const downloadLogo = async (logo) => {
+        try {
+          return await logoClient.requestFile(logo.relativeUrl);
+        } catch (directError) {
+          if (logoClient instanceof SponsitApi && options.direct !== true && options.direct !== false) {
+            options.logger?.log?.(`Direct logo download failed (${directError.message}); falling back to the browser session`);
+            const browser = new SponsitSession({ logger: options.logger, verbose: options.verbose });
+            try {
+              return await browser.requestFile(logo.relativeUrl);
+            } finally {
+              await browser.close();
+            }
+          }
+          throw directError;
+        }
+      };
+      sponsitSession = logoClient;
+      options.downloadSponsorLogo = downloadLogo;
     }
     const applied = await applyPlan(plan, {
       ...options,
