@@ -284,3 +284,7 @@ a newly issued session after successful two-factor authentication. Persistent
 HTTP 401 responses are reported explicitly; an initial 401 followed by a successful
 SPA token refresh remains recoverable. Do not log tokens or authentication URLs
 with query parameters while diagnosing this failure.
+
+The direct Sportlink client resolves club authorizations through the `Generic`
+tenant, then uses the selected club's union for member and team reads. A 401
+refresh retries once with the newly issued access token.

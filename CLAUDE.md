@@ -501,3 +501,8 @@ a newly issued session after successful two-factor authentication. Persistent
 HTTP 401 responses are reported explicitly; an initial 401 followed by a successful
 SPA token refresh remains recoverable. Do not log tokens or authentication URLs
 with query parameters while diagnosing this failure.
+
+Direct Sportlink `user/ClubAuthorizations` requests require the `Generic` tenant;
+member/team requests use the selected authorization's union. Read the current
+access token when sending each attempt so a 401 refresh cannot resend the old
+token. Keep token exchange and refresh on the injected transport for testing.
