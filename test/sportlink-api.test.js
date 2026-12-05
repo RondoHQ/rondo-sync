@@ -6,6 +6,19 @@ const tokens = () => ({ accessToken: 'old-token', refreshToken: 'refresh-token',
   accessExpiresAt: Date.now() + 3600000, refreshExpiresAt: Date.now() + 7200000 });
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
 
+test('explicit authorization probes use Generic without a second context lookup', async () => {
+  let requests = 0;
+  const api = new SportlinkApi({ cacheFile: null, fetchImpl: async (url, opts) => {
+    requests++;
+    assert.ok(url.endsWith('/user/ClubAuthorizations'));
+    assert.equal(opts.headers['X-Navajo-Instance'], 'Generic');
+    return json({ ClubAuthorizations: [] });
+  } });
+  api._tokens = tokens();
+  await api.call('user/ClubAuthorizations');
+  assert.equal(requests, 1);
+});
+
 test('resolves club authorizations in Generic before using the selected union', async () => {
   const calls = [];
   const api = new SportlinkApi({ cacheFile: null, fetchImpl: async (url, opts) => {
