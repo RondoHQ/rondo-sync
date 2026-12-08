@@ -3,10 +3,29 @@ const assert = require('node:assert/strict');
 const { fetchMemberSearchData, readMemberSearchResult } = require('../steps/download-member-search');
 const { mergeFreshMemberData } = require('../pipelines/sync-individual');
 const { preparePerson } = require('../steps/prepare-rondo-club-members');
+const { SearchMembersClient } = require('../lib/sportlink-operations');
 
 const member = { PublicPersonId: 'TEST001', FirstName: 'Test', LastName: 'Member',
   KernelGameActivities: 'Veld -  Algemeen', AgeClassDescription: 'Senioren' };
 const logger = { verbose: () => {} };
+
+test('direct member exports opt in to the Sportlink bond team column', async () => {
+  const teamOption = { Name: 'FETCHUNIONTEAMS', Value: 'false' };
+  const payloads = [];
+  const client = new SearchMembersClient({
+    async call(endpoint, options) {
+      if (endpoint.endsWith('FilterMembersSimple')) return {};
+      if (endpoint.endsWith('FilterMembersExtended')) return { FetchUnionTeams: { Options: [teamOption] } };
+      payloads.push(options.body);
+      return { Members: [] };
+    }
+  });
+  await client.search({ includeUnionTeams: true });
+  await client.search();
+  const values = payloads.map(body => body.Filters.InputExtended.FetchUnionTeams.Options[0].Value);
+  assert.deepEqual(values, ['true', 'false']);
+  assert.equal(teamOption.Value, 'false');
+});
 
 function mockPage(results = [{ Members: [member] }]) {
   const calls = [];

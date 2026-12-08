@@ -12,7 +12,7 @@ const { SearchMembersClient } = require('../lib/sportlink-operations');
 async function runDownloadDirect(options = {}, log = () => {}) {
   const api = options.api || new SportlinkApi({ log });
   const search = new SearchMembersClient(api);
-  const members = await search.search({ includeInactive: false });
+  const members = await search.search({ includeInactive: false, includeUnionTeams: true });
   if (!Array.isArray(members) || members.some(member => !member?.PublicPersonId)) {
     throw new Error('SearchMembers returned an incomplete member list');
   }

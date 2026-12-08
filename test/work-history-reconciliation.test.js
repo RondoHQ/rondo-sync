@@ -59,10 +59,26 @@ test('role-only hash changes are detected without forcing the team sync', () => 
     ) VALUES ('BNCB87F', 'AWC O12-3JM', 15, 'new-role-hash', 'old-role-hash', '2026-07-19');
   `);
 
-  const changes = detectTeamChanges(db, 'BNCB87F', ['AWC O12-3JM']);
+  const changes = detectTeamChanges(db, 'BNCB87F', ['AWC O12-3JM'], () => 2623);
   assert.deepEqual(changes.added, []);
   assert.deepEqual(changes.removed, []);
   assert.deepEqual(changes.updated, ['AWC O12-3JM']);
+
+  db.exec(`
+    INSERT INTO rondo_club_work_history (
+      knvb_id, team_name, rondo_club_work_history_id, source_hash
+    ) VALUES
+      ('BNCB87F', 'O12-3JM', 15, 'old-alias'),
+      ('BNCB87F', 'O12-4', 16, 'departed-team');
+  `);
+  const teamIds = new Map([
+    ['AWC O12-3JM', 2623],
+    ['O12-3JM', 2623],
+    ['O12-4', 2624]
+  ]);
+  const afterAliasDisappears = detectTeamChanges(db, 'BNCB87F', ['AWC O12-3JM'], name => teamIds.get(name));
+  assert.deepEqual(afterAliasDisappears.replacedAliases, ['O12-3JM']);
+  assert.deepEqual(afterAliasDisappears.removed.map(team => team.team_name), ['O12-4']);
   db.close();
 });
 

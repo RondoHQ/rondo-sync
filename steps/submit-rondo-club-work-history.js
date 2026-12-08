@@ -138,9 +138,10 @@ function buildWorkHistoryEntry(teamRondoClubId, isBackfill, jobTitle) {
  * @param {Object} db - SQLite database connection
  * @param {string} knvbId - Member KNVB ID
  * @param {Array<string>} currentTeams - Current team names from Sportlink
- * @returns {Object} - { added: [], removed: [], unchanged: [] }
+ * @param {Function} resolveTeamId - Resolve a name or code to a Rondo team ID
+ * @returns {Object} - { added: [], removed: [], replacedAliases: [], unchanged: [], updated: [] }
  */
-function detectTeamChanges(db, knvbId, currentTeams) {
+function detectTeamChanges(db, knvbId, currentTeams, resolveTeamId) {
   const trackedHistory = getMemberWorkHistory(db, knvbId);
   const trackedTeams = trackedHistory.map(h => ({
     team_name: h.team_name,
@@ -164,7 +165,18 @@ function detectTeamChanges(db, knvbId, currentTeams) {
     return rondoClubWorkHistoryId === null || rondoClubWorkHistoryId === undefined; // Tracked but never synced
   });
 
-  const removed = trackedTeams.filter(t => !currentTeamSet.has(t.team_name));
+  const currentTeamIds = new Set(currentTeams.map(resolveTeamId).filter(Boolean).map(String));
+  const removed = [];
+  const replacedAliases = [];
+  for (const team of trackedTeams) {
+    if (currentTeamSet.has(team.team_name)) continue;
+    const teamId = resolveTeamId(team.team_name);
+    if (teamId && currentTeamIds.has(String(teamId))) {
+      replacedAliases.push(team.team_name);
+    } else {
+      removed.push(team);
+    }
+  }
 
   // Only teams that are both tracked AND have a rondo_club_work_history_id are truly unchanged
   const unchanged = currentTeams.filter(t => {
@@ -180,7 +192,7 @@ function detectTeamChanges(db, knvbId, currentTeams) {
     return tracked && tracked.source_hash !== tracked.last_synced_hash;
   });
 
-  return { added, removed, unchanged, updated };
+  return { added, removed, replacedAliases, unchanged, updated };
 }
 
 /**
@@ -205,7 +217,8 @@ async function syncWorkHistoryForMember(member, currentTeams, db, teamMap, optio
   }
 
   // Detect changes
-  const changes = detectTeamChanges(db, knvb_id, currentTeams);
+  const resolveTeamId = name => lookupTeamRondoClubId(name, teamMap, db, knvb_id);
+  const changes = detectTeamChanges(db, knvb_id, currentTeams, resolveTeamId);
   logVerbose(`Member ${knvb_id}: ${changes.added.length} added, ${changes.removed.length} removed, ${changes.updated.length} role-updated, ${changes.unchanged.length} unchanged`);
 
   // Fetch existing data from WordPress
@@ -225,7 +238,9 @@ async function syncWorkHistoryForMember(member, currentTeams, db, teamMap, optio
   let endedCount = 0;
   let updatedCount = 0;
   let modified = false;
-  const trackingDeletes = [];
+  // An old team code can disappear from the member export while the roster
+  // still includes the same team under its full name. Retire only the alias.
+  const trackingDeletes = [...changes.replacedAliases];
   const trackingUpdates = [];
 
   // Build new work_history array
@@ -234,7 +249,7 @@ async function syncWorkHistoryForMember(member, currentTeams, db, teamMap, optio
   // Handle removed teams. Resolve by team identity because the saved repeater
   // index can drift whenever another pipeline inserts work-history rows.
   for (const removed of changes.removed) {
-    const teamRondoClubId = lookupTeamRondoClubId(removed.team_name, teamMap, db, knvb_id);
+    const teamRondoClubId = resolveTeamId(removed.team_name);
     const index = findTeamWorkHistoryIndex(
       newWorkHistory,
       removed.rondo_club_work_history_id,
