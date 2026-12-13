@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.21.3] - 2026-12-13
+
+### Fixed
+
+- Deduct the Twelve basket deposit once when split payments using the same method show independently rounded deposit shares. Keep exact reconciliation for daily revenue, products and baskets.
 ## [0.21.2] - 2026-11-26
 
 ### Fixed

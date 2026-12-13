@@ -238,6 +238,30 @@ test('shared payments count their paid parts, not the parent or repeated discoun
   assert.equal(analyse({ ...input, transactions: [...input.transactions].reverse() }).days[0].cashRevenueCandidateCents, 560);
 });
 
+test('split payments deduct the basket deposit once despite rounded child deposits', () => {
+  const parent = tx('10', 'Virtual mainrecord for shared payment', '76.80', { Paid: '', 'Deposit paid': '0.30' });
+  const parts = ['17.10', '20.00', '20.00', '20.00'].map((Paid, i) =>
+    tx(String(11 + i), 'Revenue pin', '', { 'Main transaction id': '10', Paid, 'Deposit paid': i ? '0.08' : '0.07' }));
+  const input = sample([parent, ...parts], [product('10', parent['Transaction type'], '76.80')]);
+  const day = analyse(input).days[0];
+  assert.deepEqual(day.issues, []);
+  assert.equal(day.cashRevenueCandidateCents, 7680);
+  assert.equal(day.paymentCents['Omzet pin'], 7680);
+  assert.equal(day.productRevenue[0].cashCents, 7680);
+  assert.equal(day.activity.transactions[0].products[0].cashCents, 7680);
+  assert.deepEqual(analyse({ ...input, transactions: [...input.transactions].reverse() }).days[0].activity, day.activity);
+});
+
+test('split deposits can round down but unrelated discrepancies stay visible', () => {
+  const parent = tx('10', 'Virtual mainrecord for shared payment', '9.80', { Paid: '', 'Deposit paid': '0.20' });
+  const parts = ['2.10', '2.10', '2.10', '3.70'].map((Paid, i) =>
+    tx(String(11 + i), 'Revenue pin', '', { 'Main transaction id': '10', Paid, 'Deposit paid': i === 3 ? '0.07' : '0.04' }));
+  const input = sample([parent, ...parts], [product('10', parent['Transaction type'], '9.80')]);
+  assert.equal(analyse(input).days[0].cashRevenueCandidateCents, 980);
+  parts[0]['Deposit paid'] = '0.03';
+  assert.equal(analyse(input).days[0].cashRevenueCandidateCents, 982);
+});
+
 test('incomplete shared payments remain issues instead of silently losing the missing amount', () => {
   const input = sharedSample();
   input.transactions = input.transactions.filter(t => t['Transaction Id'] !== '12');
