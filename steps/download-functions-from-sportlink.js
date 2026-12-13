@@ -23,6 +23,7 @@ const { createLoggerAdapter, createDebugLogger } = require('../lib/log-adapters'
 const { rondoClubRequest } = require('../lib/rondo-club-client');
 const { parseMemberHeaderResponse } = require('../lib/photo-utils');
 const { SportlinkApi } = require('../lib/sportlink-api');
+const { SearchMembersClient } = require('../lib/sportlink-operations');
 
 /** A Playwright page (browser path) vs a SportlinkApi / null (direct path). */
 const isPlaywrightPage = (x) => x != null && typeof x.goto === 'function' && typeof x.waitForResponse === 'function';
@@ -933,6 +934,23 @@ async function fetchMemberFinancialDataDirect(api, knvbId, logger) {
   return result;
 }
 
+// A member can disappear between the People import and a Functions run.
+// Share one fresh active roster across workers, and fail closed on a bad lookup.
+async function fetchActiveMemberIds(api, logger) {
+  try {
+    const members = await new SearchMembersClient(api).search();
+    const ids = new Set(members.map(member => member?.PublicPersonId));
+    if (!ids.size || ids.size !== members.length
+        || members.some(m => typeof m?.PublicPersonId !== 'string' || !m.PublicPersonId.trim())) {
+      throw new Error('Incomplete or ambiguous active member list');
+    }
+    return ids;
+  } catch (error) {
+    logger.log(`Could not verify rejected Sportlink IDs: ${error.message}`);
+    return null;
+  }
+}
+
 async function runFunctionsDownload(options = {}) {
   const { logger: providedLogger, verbose = false, withInvoice = false, recentOnly = true, days = 2, page: sharedPage, onProgress = null } = options;
   const logger = providedLogger || createSyncLogger({ verbose });
@@ -945,11 +963,12 @@ async function runFunctionsDownload(options = {}) {
     committeesCount: 0,
     freeFieldsCount: 0,
     invoiceDataCount: 0,
+    awaitingPeople: 0,
     skipped: 0,
     errors: []
   };
 
-  const db = openDb();
+  const db = options.db || openDb();
   try {
     // Get all tracked members (those already synced to Rondo Club)
     let members = getActiveTrackedMembers(db);
@@ -1077,6 +1096,8 @@ async function runFunctionsDownload(options = {}) {
     const uniqueCommitteeNames = new Set();
     const successfulFunctionMembers = new Set();
     const successfulCommitteeMembers = new Set();
+    const incompleteMembers = [];
+    let activeIdsPromise;
 
     const processMember = async (member) => {
       memberProcessed++;
@@ -1138,6 +1159,18 @@ async function runFunctionsDownload(options = {}) {
           }
         }
       } catch (error) {
+        incompleteMembers.push(member.knvb_id);
+        const codes = error.data?.ViolationCodes;
+        if (directApi && error.status === 420 && Array.isArray(codes)
+            && codes.length === 1 && codes[0] === 'INVALID_PERSON_ID_INCLUDE') {
+          activeIdsPromise ??= fetchActiveMemberIds(directApi, logger);
+          const activeIds = await activeIdsPromise;
+          if (activeIds && !activeIds.has(member.knvb_id)) {
+            logger.log(`Skipping ${member.knvb_id}: no longer in Sportlink's active member list. Awaiting People sync.`);
+            result.awaitingPeople++;
+            return;
+          }
+        }
         result.errors.push({ knvb_id: member.knvb_id, message: error.message });
         logger.verbose(`  Error: ${error.message}`);
       }
@@ -1188,9 +1221,9 @@ async function runFunctionsDownload(options = {}) {
       result.committeesCount = snapshotCounts.committeesCount;
 
       if (!recentOnly) {
-        clearMemberFreeFields(db);
+        clearMemberFreeFields(db, incompleteMembers);
         if (withInvoice) {
-          clearMemberInvoiceData(db);
+          clearMemberInvoiceData(db, incompleteMembers);
         }
       }
 
@@ -1241,7 +1274,7 @@ async function runFunctionsDownload(options = {}) {
     return result;
 
   } finally {
-    db.close();
+    if (!options.db) db.close();
   }
 }
 

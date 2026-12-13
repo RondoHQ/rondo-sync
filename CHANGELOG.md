@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.21.5] - 2026-12-13
+
+### Fixed
+
+- Functions checks rejected Sportlink IDs against the live active member list. Members who disappeared since the People import are skipped until the next import. Full downloads retain cached free fields and invoice data when a member request fails.
+
 ## [0.21.4] - 2026-12-13
 
 ### Fixed

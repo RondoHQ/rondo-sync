@@ -29,6 +29,9 @@ function printSummary(logger, stats) {
   logger.log('FUNCTIONS DOWNLOAD');
   logger.log(minorDivider);
   logger.log(`Members processed: ${stats.download.total}`);
+  if (stats.download.awaitingPeople) {
+    logger.log(`  Skipped pending People sync: ${stats.download.awaitingPeople}`);
+  }
   logger.log(`Functions found: ${stats.download.functionsCount}`);
   logger.log(`Committee memberships found: ${stats.download.committeesCount}`);
   logger.log('');
@@ -142,6 +145,7 @@ async function runFunctionsSync(options = {}) {
     duration: '',
     download: {
       total: 0,
+      awaitingPeople: 0,
       functionsCount: 0,
       committeesCount: 0,
       errors: []
@@ -187,6 +191,7 @@ async function runFunctionsSync(options = {}) {
         tracker.updateStep(downloadStepId, { current, total, label });
       const downloadResult = await runFunctionsDownload({ logger, verbose, withInvoice, recentOnly: !all, days, onProgress: downloadOnProgress });
       stats.download.total = downloadResult.total || 0;
+      stats.download.awaitingPeople = downloadResult.awaitingPeople || 0;
       stats.download.functionsCount = downloadResult.functionsCount || 0;
       stats.download.committeesCount = downloadResult.committeesCount || 0;
       if (downloadResult.error) {
@@ -204,7 +209,8 @@ async function runFunctionsSync(options = {}) {
       }
       tracker.endStep(downloadStepId, {
         outcome: downloadResult.success ? 'success' : 'failure',
-        created: stats.download.total,
+        created: Math.max(0, stats.download.total - stats.download.awaitingPeople - stats.download.errors.length),
+        skipped: stats.download.awaitingPeople,
         failed: stats.download.errors.length
       });
       tracker.recordErrors('functions-download', downloadStepId, stats.download.errors);
