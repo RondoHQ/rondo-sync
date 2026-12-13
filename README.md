@@ -151,6 +151,9 @@ After a person merge, sponsor aliases with different emails share one primary
 pass. Sync preserves an existing eligible primary relation, including a manually
 managed Businessclub pass.
 
+When a sponsor changes its primary contact, Sync adds any new people first.
+It switches the primary contact when it saves the complete list of relationships.
+
 Member sync checks the surviving person's KNVB ID before following a merge.
 When a merged source has a different KNVB ID, its original tracking row is
 retained with `retired_into_knvb_id`. Reimports cannot reactivate that source,

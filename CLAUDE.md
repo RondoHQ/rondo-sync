@@ -7,7 +7,7 @@ CLI tool that synchronizes member data from Sportlink Club to Laposta email mark
 ```bash
 scripts/sync.sh people           # 4x daily: members, parents, photos
 scripts/sync.sh nikki            # Daily: Nikki contributions to Rondo Club
-scripts/sync.sh sponsit          # Read-only: Sponsit contacts to local mirror
+scripts/sync.sh sponsit          # Weekly: Sponsit contacts to Rondo Club and Laposta
 scripts/sync.sh freescout        # Daily: FreeScout customer sync
 scripts/sync.sh teams            # Weekly: team sync + work history
 scripts/sync.sh functions        # 4x daily: commissies + free fields (recent updates)
@@ -144,7 +144,9 @@ Primary sponsor passes are assigned per resolved Rondo person, across source
 aliases with different emails. Preserve an existing eligible primary relation;
 a manual primary pass takes precedence over Sponsit relations.
 
-`npm run sync-sponsit` refreshes the local encrypted-transport/0600 SQLite mirror only. Use `npm run preview-sponsit-rondo` and `npm run preview-sponsit-laposta` before their corresponding `sync-*` apply commands.
+`npm run download-sponsit` refreshes the SQLite mirror only. `npm run sync-sponsit` also applies Rondo and Laposta changes. Use `npm run preview-sponsit-rondo` and `npm run preview-sponsit-laposta` before their corresponding `sync-*` apply commands.
+
+Omit `is_primary` when appending a sponsor contact. Rondo defaults it to true for an empty list. Switch the primary contact only in the complete relationship PATCH once every person has resolved. The separate `is_primary_pass` flag still belongs in the append request.
 
 Sponsit records with `type=company` become organization sponsors; records with `type=person` become personal sponsors linked to one Rondo person. Existing Sportlink people retain their own `person_type`; new external people are created through the sponsor-contact endpoint so a standalone sponsor contact cannot be left behind. Matching prefers stable relation IDs and otherwise uses email plus identity. An uncertain match blocks only that sponsor's relationship write and never removes an existing relation.
 

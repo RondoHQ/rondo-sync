@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.21.4] - 2026-12-13
+
+### Fixed
+
+- Add new Sponsit contacts before switching a sponsor's primary contact, avoiding duplicate primary errors. Count sponsors awaiting new contacts as updates in the preview.
+
 ## [0.21.3] - 2026-12-13
 
 ### Fixed

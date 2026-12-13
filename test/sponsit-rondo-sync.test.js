@@ -194,6 +194,46 @@ test('apply creates a sponsor before atomically creating its person relation', a
   assert.equal(requests.some(([endpoint]) => endpoint === 'wp/v2/people'), false);
 });
 
+for (const keepPrevious of [false, true]) {
+  test(`switches the primary contact after creation and ${keepPrevious ? 'retains' : 'removes'} the previous relation`, async () => {
+    const previous = { person_id: 7, sponsit_person_id: '20', is_primary: true, receives_pass: true, is_primary_pass: true };
+    const sponsor = {
+      id: 84,
+      title: 'Example BV',
+      status: 'publish',
+      fields: { sponsor_type: 'organization', sponsor_role: 'awc_sponsor', sponsit_contact_id: '10', contacts: [previous] }
+    };
+    const source = record();
+    if (!keepPrevious) source.people = [];
+    source.people.unshift({ id: 21, firstname: 'Piet', lastname: 'Pieters', email1: 'piet@example.test' });
+    const plan = planRondoSponsorSync([source], [], [sponsor]);
+    assert.equal(plan.sponsors.updates.length, 1);
+    const requests = [];
+    const result = await applyPlan(plan, {
+      request: async (endpoint, method, body) => {
+        requests.push([endpoint, method]);
+        if (method === 'POST') {
+          // Rondo appends to the current list and defaults primary to true only for the first contact.
+          const contacts = sponsor.fields.contacts;
+          if (body.is_primary && contacts.some(contact => contact.is_primary)) throw new Error('Duplicate primary');
+          const added = { ...body, person_id: 42, is_primary: body.is_primary ?? !contacts.length };
+          return { body: { fields: { contacts: [...contacts, added] } } };
+        }
+        sponsor.fields.contacts = body.fields.contacts;
+        return { body: sponsor };
+      }
+    });
+
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(requests, [['rondo/v1/sponsors/84/contacts', 'POST'], ['rondo/v1/sponsors/84', 'PATCH']]);
+    assert.deepEqual(sponsor.fields.contacts.map(c => [c.person_id, c.is_primary, c.is_primary_pass]),
+      keepPrevious ? [[42, true, true], [7, false, true]] : [[42, true, true]]);
+    const next = planRondoSponsorSync([source], [], [sponsor]);
+    assert.equal(next.people.creates.length, 0);
+    assert.equal(next.sponsors.updates.length, 0);
+  });
+}
+
 test('failed atomic contact creation cannot leave a standalone person', async () => {
   const requests = [];
   const plan = planRondoSponsorSync([record()], [], []);

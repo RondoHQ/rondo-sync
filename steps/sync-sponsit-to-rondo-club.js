@@ -214,7 +214,8 @@ function buildContactCreatePayload(candidate, relation) {
     gender: fields.gender || '',
     birthdate: fields.birthdate || '',
     contact_role: relation.contact_role,
-    is_primary: Boolean(relation.is_primary),
+    // Omit is_primary on append. Rondo defaults it to true only for an empty
+    // list. The complete contacts PATCH can then switch primaries in one write.
     receives_pass: Boolean(relation.receives_pass),
     is_primary_pass: Boolean(relation.is_primary_pass),
     sponsit_person_id: relation.sponsit_person_id || ''
