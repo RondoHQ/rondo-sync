@@ -1,5 +1,6 @@
 require('dotenv/config');
 
+const { SPORTLINK_ORIGIN } = require('../lib/sportlink-urls');
 const { SportlinkSession } = require('../lib/sportlink-session');
 const { createLoggerAdapter, createDebugLogger, isDebugEnabled } = require('../lib/log-adapters');
 const { SportlinkApi } = require('../lib/sportlink-api');
@@ -105,7 +106,7 @@ async function runDownloadInactive(options = {}) {
         page.on('response', r => logDebug('<<', r.status(), r.url()));
       }
 
-      const memberSearchPageUrl = 'https://club.sportlink.com/member/search';
+      const memberSearchPageUrl = `${SPORTLINK_ORIGIN}/member/search`;
       logDebug('Navigating to member search page:', memberSearchPageUrl);
       await page.goto(memberSearchPageUrl, { waitUntil: 'domcontentloaded' });
       await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});

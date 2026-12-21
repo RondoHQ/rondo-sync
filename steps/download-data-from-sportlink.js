@@ -1,5 +1,6 @@
 require('dotenv/config');
 
+const { SPORTLINK_ORIGIN } = require('../lib/sportlink-urls');
 const fs = require('fs/promises');
 const path = require('path');
 const { openDb, insertSportlinkRun } = require('../lib/laposta-db');
@@ -105,7 +106,7 @@ async function runDownload(options = {}) {
         page.on('response', r => logDebug('<<', r.status(), r.url()));
       }
 
-      const memberSearchPageUrl = 'https://club.sportlink.com/member/search';
+      const memberSearchPageUrl = `${SPORTLINK_ORIGIN}/member/search`;
 
       // Navigate to the member-search page, then verify we actually landed on
       // it. A partially-valid cached session (cookies present but token scope

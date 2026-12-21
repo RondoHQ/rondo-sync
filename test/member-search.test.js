@@ -33,7 +33,7 @@ function mockPage(results = [{ Members: [member] }]) {
   return {
     calls,
     goto: async url => calls.push(['goto', url]),
-    url: () => 'https://club.sportlink.com/member/search',
+    url: () => 'https://clubweb.sportlink.com/member/search',
     waitForSelector: async () => {},
     click: async selector => calls.push(['click', selector]),
     check: async selector => calls.push(['check', selector]),
@@ -42,7 +42,7 @@ function mockPage(results = [{ Members: [member] }]) {
     isChecked: async () => false,
     fill: async (selector, value) => calls.push(['fill', selector, value]),
     waitForResponse: async predicate => {
-      assert.equal(predicate({ url: () => 'https://club.sportlink.com/navajo/entity/common/clubweb/member/search/SearchMembers', request: () => ({ method: () => 'POST' }) }), true);
+      assert.equal(predicate({ url: () => 'https://clubweb.sportlink.com/navajo/entity/common/clubweb/member/search/SearchMembers', request: () => ({ method: () => 'POST' }) }), true);
       const result = results[next++];
       return { ok: () => true, json: async () => result };
     }
@@ -102,7 +102,7 @@ test('missing member and HTTP failure abort the fresh fetch', async () => {
 test('a stale session reauthenticates before retrying search', async () => {
   const page = mockPage();
   let relogins = 0;
-  page.url = () => relogins ? 'https://club.sportlink.com/member/search' : 'https://club.sportlink.com/dashboard';
+  page.url = () => relogins ? 'https://clubweb.sportlink.com/member/search' : 'https://clubweb.sportlink.com/dashboard';
   const session = { relogin: async () => { relogins++; }, getPage: async () => page };
   assert.deepEqual(await fetchMemberSearchData(page, 'TEST001', logger, { session }), member);
   assert.equal(relogins, 1);

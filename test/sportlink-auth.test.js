@@ -8,10 +8,10 @@ test('recognizes current Sportlink identity-provider URLs', () => {
 });
 
 test('recognizes legacy Sportlink authentication URLs', () => {
-  assert.equal(isSportlinkAuthUrl('https://club.sportlink.com/auth/realms/sportlink/protocol/openid-connect/auth'), true);
+  assert.equal(isSportlinkAuthUrl('https://clubweb.sportlink.com/auth/realms/sportlink/protocol/openid-connect/auth'), true);
 });
 
 test('does not classify Club pages as authentication URLs', () => {
-  assert.equal(isSportlinkAuthUrl('https://club.sportlink.com/member/member-details/TBQC00P/general'), false);
+  assert.equal(isSportlinkAuthUrl('https://clubweb.sportlink.com/member/member-details/TBQC00P/general'), false);
   assert.equal(isSportlinkAuthUrl('not a url'), false);
 });

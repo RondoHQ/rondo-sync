@@ -1,5 +1,6 @@
 require('dotenv/config');
 
+const { SPORTLINK_ORIGIN } = require('../lib/sportlink-urls');
 const fs = require('fs');
 const fsp = require('fs/promises');
 const path = require('path');
@@ -333,7 +334,7 @@ async function runImport(options = {}) {
             }
 
             try {
-              const otherUrl = `https://club.sportlink.com/member/member-details/${member.knvb_id}/other`;
+              const otherUrl = `${SPORTLINK_ORIGIN}/member/member-details/${member.knvb_id}/other`;
 
               // Set up MemberHeader promise BEFORE navigation
               const memberHeaderPromise = page.waitForResponse(

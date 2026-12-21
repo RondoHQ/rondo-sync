@@ -3,11 +3,11 @@ const assert = require('node:assert/strict');
 const { SportlinkPhotoUpload } = require('../lib/sportlink-photo-upload');
 
 const memberId = 'TEST123';
-const target = `https://club.sportlink.com/member/member-details/${memberId}/general`;
+const target = `https://clubweb.sportlink.com/member/member-details/${memberId}/general`;
 
 function header({ id = memberId, status = 200, method = 'GET', data = { Photo: null } } = {}) {
   return {
-    url: () => `https://club.sportlink.com/navajo/entity/common/clubweb/member/MemberHeader?PublicPersonId=${id}`,
+    url: () => `https://clubweb.sportlink.com/navajo/entity/common/clubweb/member/MemberHeader?PublicPersonId=${id}`,
     request: () => ({ method: () => method }),
     ok: () => status >= 200 && status < 300,
     json: async () => data
@@ -15,7 +15,7 @@ function header({ id = memberId, status = 200, method = 'GET', data = { Photo: n
 }
 
 function createPage(navigations) {
-  let current = 'https://club.sportlink.com/';
+  let current = 'https://clubweb.sportlink.com/';
   let count = 0;
   let waiter;
   const page = {
@@ -45,14 +45,14 @@ function createPage(navigations) {
 }
 
 test('photo reader recovers when Sportlink redirects the first member navigation to its dashboard', async () => {
-  const page = createPage([{ url: 'https://club.sportlink.com/dashboard', responses: [] }, {}]);
+  const page = createPage([{ url: 'https://clubweb.sportlink.com/dashboard', responses: [] }, {}]);
   assert.deepEqual(await new SportlinkPhotoUpload(page).read(memberId), { sha256: 'none', photoDate: null });
   assert.equal(page.navigations, 2);
 });
 
 test('failed responses before a redirected navigation do not hide the successful member response', async () => {
   const page = createPage([
-    { url: 'https://club.sportlink.com/dashboard', responses: [header({ status: 401 })] },
+    { url: 'https://clubweb.sportlink.com/dashboard', responses: [header({ status: 401 })] },
     {}
   ]);
   assert.deepEqual(await new SportlinkPhotoUpload(page).read(memberId), { sha256: 'none', photoDate: null });

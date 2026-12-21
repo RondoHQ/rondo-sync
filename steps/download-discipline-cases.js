@@ -1,5 +1,6 @@
 require('dotenv/config');
 
+const { SPORTLINK_ORIGIN } = require('../lib/sportlink-urls');
 const { openDb, upsertCases, getCaseCount } = require('../lib/discipline-db');
 const { createSyncLogger } = require('../lib/logger');
 const { SportlinkSession } = require('../lib/sportlink-session');
@@ -69,7 +70,7 @@ async function runDownload(options = {}) {
       logVerbose('Logged into Sportlink successfully');
 
       // Navigate to discipline cases page
-      const disciplineCasesUrl = 'https://club.sportlink.com/competition-affairs/discipline-cases';
+      const disciplineCasesUrl = `${SPORTLINK_ORIGIN}/competition-affairs/discipline-cases`;
       logDebug('Navigating to discipline cases page:', disciplineCasesUrl);
       await page.goto(disciplineCasesUrl, { waitUntil: 'domcontentloaded' });
       await page.waitForLoadState('networkidle');

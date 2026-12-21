@@ -11,6 +11,7 @@
  */
 
 require('dotenv/config');
+const { SPORTLINK_ORIGIN } = require('../lib/sportlink-urls');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -74,12 +75,12 @@ function makeLegacyDirectory(page) {
         const rp = page.waitForResponse(r =>
           new URL(r.url()).pathname === '/navajo/entity/common/clubweb/maintenance/addressbook/SearchClubFilter',
         { timeout: 45000 }).catch(() => null);
-        await page.goto('https://club.sportlink.com/communication/address-book/clubs', { waitUntil: 'domcontentloaded', timeout: 45000 });
+        await page.goto(`${SPORTLINK_ORIGIN}/communication/address-book/clubs`, { waitUntil: 'domcontentloaded', timeout: 45000 });
         const r = await rp;
         if (!r) throw new Error('legacy directory: no SearchClubFilter response');
         headers = Object.fromEntries(Object.entries(await r.request().allHeaders()).filter(([k]) => HEADER_NAMES.has(k)));
       }
-      const url = new URL(`https://club.sportlink.com/navajo/entity/common/clubweb/maintenance/addressbook/${endpoint}`);
+      const url = new URL(`${SPORTLINK_ORIGIN}/navajo/entity/common/clubweb/maintenance/addressbook/${endpoint}`);
       url.search = new URLSearchParams(params).toString();
       const res = await page.request.get(url.href, { headers, timeout: 20000, maxRedirects: 0 });
       if (!res.ok()) throw new Error(`legacy directory HTTP ${res.status}`);
@@ -91,7 +92,7 @@ function makeLegacyDirectory(page) {
 /** Old photo path: navigate to /other, capture MemberHeader, download photo bytes. */
 async function photoBrowser(page, personId) {
   const rp = page.waitForResponse(r => r.url().includes('/member/MemberHeader?'), { timeout: 20000 }).catch(() => null);
-  await page.goto(`https://club.sportlink.com/member/member-details/${personId}/other`, { waitUntil: 'networkidle', timeout: 45000 });
+  await page.goto(`${SPORTLINK_ORIGIN}/member/member-details/${personId}/other`, { waitUntil: 'networkidle', timeout: 45000 });
   const r = await rp;
   if (!r || !r.ok()) throw new Error('photo: no MemberHeader');
   const header = await r.json();
@@ -215,9 +216,9 @@ async function main() {
         name: 'team-roster (1 club + 1 union team)',
         browser: async () => {
           const { clubTeam, unionTeam } = await pickTeams(api);
-          await readTeamPage(page, `https://club.sportlink.com/teams/team-details/${clubTeam.PublicTeamId}/members`,
+          await readTeamPage(page, `${SPORTLINK_ORIGIN}/teams/team-details/${clubTeam.PublicTeamId}/members`,
             ['ClubTeamPlayers', 'ClubTeamNonPlayers'], session, { verbose: LOG });
-          await readTeamPage(page, `https://club.sportlink.com/teams/team-details/${unionTeam.PublicTeamId}/members`,
+          await readTeamPage(page, `${SPORTLINK_ORIGIN}/teams/team-details/${unionTeam.PublicTeamId}/members`,
             ['UnionTeamPlayers', 'UnionTeamNonPlayers'], session, { verbose: LOG });
         },
         direct: async () => {

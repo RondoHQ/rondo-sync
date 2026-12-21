@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.21.6] - 2026-12-21
+
+### Fixed
+
+- Use clubweb.sportlink.com for Sportlink login, session checks, API calls and browser navigation.
+
 ## [0.21.5] - 2026-12-13
 
 ### Fixed

@@ -1,5 +1,6 @@
 require('dotenv/config');
 
+const { SPORTLINK_ORIGIN } = require('../lib/sportlink-urls');
 const fs = require('fs/promises');
 const path = require('path');
 const { openDb, getMembersNeedingPhotoDownload, updatePhotoState } = require('../lib/rondo-club-db');
@@ -127,7 +128,7 @@ async function runPhotoDownload(options = {}) {
         logger.verbose(`Processing ${i + 1}/${members.length}: ${member.knvb_id}`);
 
         try {
-          const otherUrl = `https://club.sportlink.com/member/member-details/${member.knvb_id}/other`;
+          const otherUrl = `${SPORTLINK_ORIGIN}/member/member-details/${member.knvb_id}/other`;
 
           // Set up MemberHeader promise BEFORE navigation
           const memberHeaderPromise = page.waitForResponse(

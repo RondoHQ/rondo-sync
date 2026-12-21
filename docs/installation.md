@@ -11,7 +11,7 @@ This guide covers setting up Rondo Sync from scratch on a fresh server.
 - **RAM:** 1 GB minimum (Chromium browser automation needs headroom)
 - **Disk:** 2 GB free (for Node.js, Chromium, SQLite databases, photos, and logs)
 - **Network:** Outbound HTTPS access to:
-  - `club.sportlink.com` (Sportlink Club)
+  - `clubweb.sportlink.com` (Sportlink Club)
   - `api.laposta.nl` (Laposta email marketing)
   - Your Rondo Club WordPress instance
   - `api.postmarkapp.com` (email delivery)

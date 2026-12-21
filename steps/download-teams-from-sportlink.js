@@ -1,5 +1,6 @@
 require('dotenv/config');
 
+const { SPORTLINK_ORIGIN } = require('../lib/sportlink-urls');
 const {
   openDb,
   upsertTeamsWithMetadata,
@@ -181,7 +182,7 @@ async function runTeamDownload(options = {}) {
       logVerbose('Fetching union teams list...');
 
       const [teamsResponse] = await readTeamPage(page,
-        'https://club.sportlink.com/teams/union-teams', ['UnionTeams'],
+        `${SPORTLINK_ORIGIN}/teams/union-teams`, ['UnionTeams'],
         session || options.session, { verbose: logVerbose });
 
       const teamsData = await teamsResponse.json();
@@ -205,7 +206,7 @@ async function runTeamDownload(options = {}) {
       logVerbose('Fetching club teams list...');
 
       const [clubTeamsResponse] = await readTeamPage(page,
-        'https://club.sportlink.com/teams/club-teams', ['ClubTeams'],
+        `${SPORTLINK_ORIGIN}/teams/club-teams`, ['ClubTeams'],
         session || options.session, { verbose: logVerbose });
 
       const clubTeamsData = await clubTeamsResponse.json();
@@ -258,7 +259,7 @@ async function runTeamDownload(options = {}) {
         logVerbose(`Fetching members for ${teamType} team ${i + 1}/${teamRecords.length}: ${team.team_name}`);
 
         // Use same URL pattern for both union and club teams
-        const teamMembersUrl = `https://club.sportlink.com/teams/team-details/${team.sportlink_id}/members`;
+        const teamMembersUrl = `${SPORTLINK_ORIGIN}/teams/team-details/${team.sportlink_id}/members`;
 
         // API response patterns differ by team type
         const isClubTeam = team.source === 'club';

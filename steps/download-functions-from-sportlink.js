@@ -1,5 +1,6 @@
 require('dotenv/config');
 
+const { SPORTLINK_ORIGIN } = require('../lib/sportlink-urls');
 const {
   openDb,
   getActiveTrackedMembers,
@@ -219,7 +220,7 @@ async function fetchMemberDataFromOtherPage(page, knvbId, logger, { strict = fal
     }
   }
 
-  const otherUrl = `https://club.sportlink.com/member/member-details/${knvbId}/other`;
+  const otherUrl = `${SPORTLINK_ORIGIN}/member/member-details/${knvbId}/other`;
 
   // Set up promises BEFORE navigation (existing pattern)
   const freeFieldsPromise = waitForSourceResponse(page,
@@ -362,7 +363,7 @@ async function fetchMemberFinancialData(page, knvbId, logger) {
     }
   }
 
-  const financialUrl = `https://club.sportlink.com/member/member-details/${knvbId}/financial`;
+  const financialUrl = `${SPORTLINK_ORIGIN}/member/member-details/${knvbId}/financial`;
 
   // Set up promises BEFORE navigation to capture API responses
   const invoiceAddressPromise = page.waitForResponse(
@@ -512,7 +513,7 @@ async function fetchMemberGeneralData(page, knvbId, logger, { strict = false } =
     return buildGeneralMember(knvbId, data, { strict, logger });
   }
 
-  const generalUrl = `https://club.sportlink.com/member/member-details/${knvbId}/general`;
+  const generalUrl = `${SPORTLINK_ORIGIN}/member/member-details/${knvbId}/general`;
 
   // Set up promises BEFORE navigation to capture API responses
   const personDataPromise = waitForSourceResponse(page,
@@ -595,7 +596,7 @@ async function fetchMemberFunctions(page, knvbId, logger, { strict = false } = {
     }
   }
 
-  const functionsUrl = `https://club.sportlink.com/member/member-details/${knvbId}/functions`;
+  const functionsUrl = `${SPORTLINK_ORIGIN}/member/member-details/${knvbId}/functions`;
 
   // Set up promises to wait for both responses
   // Use precise URL matching to avoid capturing UnionMemberFunctions instead of MemberFunctions
@@ -682,7 +683,7 @@ async function fetchMemberTeamMemberships(pageOrApi, knvbId, logger, { strict = 
     return teams;
   }
   const page = pageOrApi;
-  const membershipsUrl = `https://club.sportlink.com/member/member-details/${knvbId}/memberships`;
+  const membershipsUrl = `${SPORTLINK_ORIGIN}/member/member-details/${knvbId}/memberships`;
 
   // The showInactive toggle is rendered asynchronously by the SPA after the
   // load event fires. The panel occasionally misses its first render after a

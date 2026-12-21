@@ -33,7 +33,7 @@ pipelines/sync-people.js
 **Function:** `runDownload({ logger, verbose })`
 
 1. Launches headless Chromium via Playwright
-2. Logs into `https://club.sportlink.com/` using `lib/sportlink-login.js`
+2. Logs into `https://clubweb.sportlink.com/` using `lib/sportlink-login.js`
 3. Handles TOTP 2FA with `lib/totp.js`
 4. Calls Sportlink `SearchMembers` API to get all members
 5. Calls `MemberHeader` API for each member (photo URLs, financial block status)

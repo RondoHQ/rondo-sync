@@ -10,7 +10,7 @@ test('explicit authorization probes use Generic without a second context lookup'
   let requests = 0;
   const api = new SportlinkApi({ cacheFile: null, fetchImpl: async (url, opts) => {
     requests++;
-    assert.ok(url.endsWith('/user/ClubAuthorizations'));
+    assert.equal(url, 'https://clubweb.sportlink.com/navajo/entity/common/clubweb/user/ClubAuthorizations');
     assert.equal(opts.headers['X-Navajo-Instance'], 'Generic');
     return json({ ClubAuthorizations: [] });
   } });
@@ -70,9 +70,13 @@ test('password-only login exchanges the redirect code through the injected trans
   let step = 0;
   const result = await login({ username: 'test', password: 'test', fetchImpl: async (url, opts) => {
     step++;
-    if (step === 1) return new Response('<form action="https://idm.sportlink.com/login"></form>');
-    if (step === 2) return new Response(null, { status: 302, headers: { location: 'https://club.sportlink.com/#code=test-code' } });
+    if (step === 1) {
+      assert.equal(new URL(url).searchParams.get('redirect_uri'), 'https://clubweb.sportlink.com/');
+      return new Response('<form action="https://idm.sportlink.com/login"></form>');
+    }
+    if (step === 2) return new Response(null, { status: 302, headers: { location: 'https://clubweb.sportlink.com/#code=test-code' } });
     assert.ok(url.endsWith('/token'));
+    assert.equal(opts.body.get('redirect_uri'), 'https://clubweb.sportlink.com/');
     assert.equal(opts.body.get('code'), 'test-code');
     return json({ access_token: 'access', refresh_token: 'refresh' });
   } });

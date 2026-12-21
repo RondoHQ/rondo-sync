@@ -1,3 +1,4 @@
+const { SPORTLINK_ORIGIN } = require('../lib/sportlink-urls');
 const { selectInactiveMemberStatus } = require('./download-inactive-members');
 const { SportlinkApi } = require('../lib/sportlink-api');
 const { SearchMembersClient } = require('../lib/sportlink-operations');
@@ -57,12 +58,12 @@ async function fetchMemberSearchData(pageOrApi, knvbId, logger, { session, api, 
   for (const inactive of [false, true]) {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        await page.goto('https://club.sportlink.com/member/search', { waitUntil: 'domcontentloaded', timeout: 45000 });
+        await page.goto(`${SPORTLINK_ORIGIN}/member/search`, { waitUntil: 'domcontentloaded', timeout: 45000 });
         if (!page.url().includes('/member/search')) {
           if (!session || attempt > 0) throw new Error('Sportlink redirected away from member search');
           await session.relogin();
           page = await session.getPage();
-          await page.goto('https://club.sportlink.com/member/search', { waitUntil: 'domcontentloaded', timeout: 45000 });
+          await page.goto(`${SPORTLINK_ORIGIN}/member/search`, { waitUntil: 'domcontentloaded', timeout: 45000 });
         }
         if (inactive) {
           await selectInactiveMemberStatus(page);

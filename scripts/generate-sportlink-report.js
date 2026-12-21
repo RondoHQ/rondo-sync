@@ -4,6 +4,7 @@
  * (data/sportlink-benchmark.json). Read-only over the data.
  */
 
+const { SPORTLINK_ORIGIN } = require('../lib/sportlink-urls');
 const fs = require('fs');
 const path = require('path');
 
@@ -149,7 +150,7 @@ const html = `<!doctype html>
   <h2>How it works</h2>
   <ul>
     <li><b>Auth:</b> Keycloak authorization-code + PKCE as plain HTTP POSTs, TOTP generated locally (<code>otplib</code>). Tokens cached in <code>data/sportlink-tokens.json</code> (access 1 h / refresh 6 h) with automatic refresh; a failed refresh falls back to full re-login.</li>
-    <li><b>Transport:</b> every call is <code>https://club.sportlink.com/navajo/entity/common/clubweb/&lt;endpoint&gt;</code> with four headers: <code>Authorization: Bearer</code>, <code>X-Navajo-Entity</code>, <code>X-Navajo-Instance: KNVB</code>, <code>X-Navajo-Locale: nl</code>. No cookies, no CSRF, no Origin.</li>
+    <li><b>Transport:</b> every call is <code>${SPORTLINK_ORIGIN}/navajo/entity/common/clubweb/&lt;endpoint&gt;</code> with four headers: <code>Authorization: Bearer</code>, <code>X-Navajo-Entity</code>, <code>X-Navajo-Instance: KNVB</code>, <code>X-Navajo-Locale: nl</code>. No cookies, no CSRF, no Origin.</li>
     <li><b>Resilience:</b> the member search stays self-adapting — filter models come from <code>FilterMembersSimple/Extended</code>; if Sportlink changes the search definition (validation error 102), the client refetches models and retries. One retry with token refresh on 401. Concurrency pool of 8 for per-member bundles.</li>
     <li><b>Compatibility:</b> steps return identical shapes, so validation, DB writes, and downstream pipelines are unchanged. Browser path remains available per step via <code>direct: false</code> or a shared Playwright page. <code>direct: true</code> forces the direct path even when a shared page is present.</li>
     <li><b>Pipelines:</b> <code>sync-people.js</code> (member list, inactive list, photos) now runs direct-first over one shared <code>SportlinkApi</code>; the rare onboarding source checks keep the browser. Standalone <code>sync-functions</code> / <code>sync-teams</code> / <code>sync-discipline</code> are direct by default (no page passed).</li>

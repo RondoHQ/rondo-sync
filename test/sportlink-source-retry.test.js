@@ -4,7 +4,7 @@ const { waitForSourceResponse, readSourceWithRecovery } = require('../lib/sportl
 const { fetchMemberDataFromOtherPage, fetchMemberTeamMemberships } = require('../steps/download-functions-from-sportlink');
 
 const pageState = (expired = false) => ({
-  url: () => 'https://club.sportlink.com/dashboard',
+  url: () => 'https://clubweb.sportlink.com/dashboard',
   getByText: () => ({ isVisible: async () => expired })
 });
 const failure = code => Object.assign(new Error(code), { code });

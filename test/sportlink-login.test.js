@@ -9,7 +9,8 @@ test('login waits for the delayed OTP redirect before checking the authenticated
   let waited = false;
   const page = {
     on: () => {}, off: () => {}, $: async () => null,
-    goto: async () => {}, fill: async () => {}, click: async () => {},
+    goto: async target => assert.equal(target, 'https://clubweb.sportlink.com/'),
+    fill: async () => {}, click: async () => {},
     waitForSelector: async selector => {
       if (selector.includes('#panelHeaderTasks')) assert.equal(waited, true);
     },
@@ -17,7 +18,7 @@ test('login waits for the delayed OTP redirect before checking the authenticated
     waitForURL: async (predicate, options) => {
       assert.equal(predicate(new URL(url)), false);
       assert.equal(options.timeout, 45000);
-      url = 'https://club.sportlink.com/dashboard';
+      url = 'https://clubweb.sportlink.com/dashboard';
       assert.equal(predicate(new URL(url)), true);
       waited = true;
     }
@@ -46,7 +47,7 @@ test('reports club API rejection after OTP and removes its listener', async () =
     off: (event, fn) => { assert.equal(fn, listener); removed = true; },
     click: async () => {
       if (++clicks === 2) listener({
-        url: () => 'https://club.sportlink.com/navajo/entity/common/clubweb/user/ClubAuthorizations',
+        url: () => 'https://clubweb.sportlink.com/navajo/entity/common/clubweb/user/ClubAuthorizations',
         status: () => 401
       });
     },
@@ -67,12 +68,12 @@ test('accepts SPA recovery from an initial authorization 401', async () => {
     on: (event, fn) => { listener = fn; }, off: () => {},
     click: async () => {
       if (++clicks === 2) for (const status of [401, 200]) listener({
-        url: () => 'https://club.sportlink.com/navajo/entity/common/clubweb/user/ClubAuthorizations',
+        url: () => 'https://clubweb.sportlink.com/navajo/entity/common/clubweb/user/ClubAuthorizations',
         status: () => status
       });
     },
     waitForURL: async () => {}, waitForSelector: async () => {},
-    url: () => 'https://club.sportlink.com/dashboard'
+    url: () => 'https://clubweb.sportlink.com/dashboard'
   };
   await loginToSportlink(page, { credentials });
 });

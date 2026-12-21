@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { navigateWithTimeoutCheck } = require('../lib/reverse-sync-sportlink');
 
 function createPage(destinations) {
-  let currentUrl = 'https://club.sportlink.com/';
+  let currentUrl = 'https://clubweb.sportlink.com/';
   let navigations = 0;
   return {
     async goto() {
@@ -21,8 +21,8 @@ function createPage(destinations) {
 }
 
 test('retries the member page after Sportlink silently lands on the dashboard', async () => {
-  const target = 'https://club.sportlink.com/member/member-details/TBQC00P/general';
-  const page = createPage(['https://club.sportlink.com/dashboard', target]);
+  const target = 'https://clubweb.sportlink.com/member/member-details/TBQC00P/general';
+  const page = createPage(['https://clubweb.sportlink.com/dashboard', target]);
 
   await navigateWithTimeoutCheck(page, target, {});
 
@@ -31,10 +31,10 @@ test('retries the member page after Sportlink silently lands on the dashboard', 
 });
 
 test('fails clearly when Sportlink never opens the requested member page', async () => {
-  const target = 'https://club.sportlink.com/member/member-details/TBQC00P/general';
+  const target = 'https://clubweb.sportlink.com/member/member-details/TBQC00P/general';
   const page = createPage([
-    'https://club.sportlink.com/dashboard',
-    'https://club.sportlink.com/dashboard'
+    'https://clubweb.sportlink.com/dashboard',
+    'https://clubweb.sportlink.com/dashboard'
   ]);
 
   await assert.rejects(

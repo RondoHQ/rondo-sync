@@ -7,7 +7,7 @@ const { SportlinkSession } = require('../lib/sportlink-session');
 const logger = { log() {}, verbose() {}, error() {} };
 const team = { TeamName: 'Test team', PublicTeamId: 'TEAM1' };
 function response(endpoint, status = 200, data = { Team: [] }, method = 'GET') {
-  return { url: () => `https://club.sportlink.com/navajo/${endpoint}`, request: () => ({ method: () => method }),
+  return { url: () => `https://clubweb.sportlink.com/navajo/${endpoint}`, request: () => ({ method: () => method }),
     status: () => status, ok: () => status === 200, json: async () => data };
 }
 function pageFor(navigations, loggedOut = false) {
