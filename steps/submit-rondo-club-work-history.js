@@ -95,8 +95,18 @@ function sameId(left, right) {
  * repeater: player-history and commissie syncs can insert rows and invalidate
  * the array index stored in SQLite. Treat the stored index as a hint only.
  */
-function findTeamWorkHistoryIndex(workHistory, expectedIndex, teamRondoClubId) {
+function findTeamWorkHistoryIndex(workHistory, expectedIndex, teamRondoClubId, jobTitle) {
   if (!teamRondoClubId) return -1;
+
+  // One person can play and coach on the same team. A saved index may
+  // point to their other role after the detailed sync reorders the rows.
+  if (jobTitle) {
+    const roleIndex = workHistory.findIndex(entry =>
+      sameId(entry?.team_id, teamRondoClubId) && entry.is_current !== false &&
+      String(entry.job_title || '').trim().toLowerCase() === jobTitle.trim().toLowerCase()
+    );
+    if (roleIndex >= 0) return roleIndex;
+  }
 
   if (
     Number.isInteger(expectedIndex) &&
@@ -227,11 +237,13 @@ async function syncWorkHistoryForMember(member, currentTeams, db, teamMap, optio
   let existingLastName = '';
   try {
     const response = await rondoClubRequest(`wp/v2/people/${rondo_club_id}`, 'GET', null, options);
-    existingWorkHistory = response.body.fields?.work_history || [];
+    if (!Array.isArray(response.body.fields?.work_history)) throw new Error('Missing Rondo work history');
+    existingWorkHistory = response.body.fields.work_history;
     existingFirstName = response.body.fields?.first_name || '';
     existingLastName = response.body.fields?.last_name || '';
   } catch (error) {
     logVerbose(`Could not fetch existing data for ${knvb_id}: ${error.message}`);
+    throw error;
   }
 
   let addedCount = 0;
@@ -285,7 +297,7 @@ async function syncWorkHistoryForMember(member, currentTeams, db, teamMap, optio
       logVerbose(`Warning: No role description for ${knvb_id} in team ${teamName}, skipping`);
       continue;
     }
-    const existingIndex = findTeamWorkHistoryIndex(newWorkHistory, null, teamStadionId);
+    const existingIndex = findTeamWorkHistoryIndex(newWorkHistory, null, teamStadionId, jobTitle);
     const newIndex = existingIndex >= 0 ? existingIndex : newWorkHistory.length;
     if (existingIndex >= 0) {
       newWorkHistory[existingIndex] = {
@@ -329,7 +341,8 @@ async function syncWorkHistoryForMember(member, currentTeams, db, teamMap, optio
       const index = findTeamWorkHistoryIndex(
         newWorkHistory,
         tracked?.rondo_club_work_history_id,
-        teamStadionId
+        teamStadionId,
+        jobTitle
       );
       if (index >= 0) {
         newWorkHistory[index] = {

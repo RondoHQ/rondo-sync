@@ -9,6 +9,7 @@ const { fetchMemberTeamMemberships } = require('./download-functions-from-sportl
 const { normalizeTeamMembershipSeasons, isTeamMembershipCurrent } = require('../lib/team-membership-periods');
 const { buildUniqueTeamMap } = require('../lib/team-lookup');
 const { findMembersNeedingRoleAudit, hasUnmatchedCurrentRole, roleKey } = require('../lib/team-role-audit');
+const { removeDuplicatePlayers, reconcilePlayerLabels } = require('../lib/player-history-cleanup');
 
 function formatDateForFields(dateStr) {
   if (!dateStr || typeof dateStr !== 'string') return null;
@@ -74,6 +75,7 @@ function reconcilePlayerHistory(existingWorkHistory, sourceEntries) {
     sourceEntries.filter(entry => entry.is_current).map(buildAssignmentKey)
   );
   const latestEndedByKey = new Map();
+  const activeSignatures = new Set(sourceEntries.filter(row => row.is_current).map(buildSignature));
 
   for (const entry of sourceEntries) {
     if (entry.is_current || !entry.end_date) continue;
@@ -99,7 +101,8 @@ function reconcilePlayerHistory(existingWorkHistory, sourceEntries) {
 
     if (index < 0 && (sourceEntry.is_current || !currentSourceKeys.has(key))) {
       index = workHistory.findIndex(entry => (
-        buildAssignmentKey(entry) === key && entry.is_current !== false
+        buildAssignmentKey(entry) === key && entry.is_current !== false &&
+        !activeSignatures.has(buildSignature(entry))
       ));
     }
 
@@ -130,7 +133,8 @@ function reconcilePlayerHistory(existingWorkHistory, sourceEntries) {
     reconciled++;
   }
 
-  return { workHistory, created, reconciled };
+  const cleaned = removeDuplicatePlayers(workHistory, sourceEntries);
+  return { workHistory: cleaned, created, reconciled: reconciled + workHistory.length - cleaned.length };
 }
 
 function buildHistoricalTeamName(teamRow) {
@@ -178,7 +182,9 @@ async function syncMemberPlayerHistory(member, teamRows, teamBySportlinkId, team
 
   const response = await rondoClubRequest(`wp/v2/people/${member.rondo_club_id}`, 'GET', null, { logger, verbose });
   const person = response.body || {};
-  const existingWorkHistory = Array.isArray(person.fields?.work_history) ? person.fields.work_history : [];
+  if (!Array.isArray(person.fields?.work_history)) throw new Error('Missing Rondo work history');
+  const existingWorkHistory = person.fields.work_history;
+  const memberships = [];
 
   const sourceEntries = [];
   const sourceSignatures = new Set();
@@ -202,6 +208,13 @@ async function syncMemberPlayerHistory(member, teamRows, teamBySportlinkId, team
       if (entry.is_current) result.currentTextFallback++;
     }
 
+    // Keep every seasonal spelling, even if the linked stint occurs only once.
+    memberships.push({ entry, label: buildHistoricalTeamName(row), base: buildFallbackTeamName(row) });
+  }
+
+  const labels = reconcilePlayerLabels(existingWorkHistory, memberships, options.teamByLabel || new Map());
+  for (const { entry } of memberships) {
+    if (labels.skip.has(entry)) continue;
     const signature = buildSignature(entry);
     if (sourceSignatures.has(signature)) {
       result.skippedDuplicate++;
@@ -212,7 +225,7 @@ async function syncMemberPlayerHistory(member, teamRows, teamBySportlinkId, team
     sourceEntries.push(entry);
   }
 
-  const reconciliation = reconcilePlayerHistory(existingWorkHistory, sourceEntries);
+  const reconciliation = reconcilePlayerHistory(labels.rows, sourceEntries);
   if (options.auditCurrentRoles) {
     const teamIds = new Set([...teamBySportlinkId.values()].map(Number));
     const sourceKeys = new Set(sourceEntries.map(entry => roleKey(entry.team_id, entry.job_title)));
@@ -222,7 +235,7 @@ async function syncMemberPlayerHistory(member, teamRows, teamBySportlinkId, team
     }
   }
   result.created = reconciliation.created;
-  result.reconciled = reconciliation.reconciled;
+  result.reconciled = labels.reconciled + reconciliation.reconciled;
 
   if (result.created === 0 && result.reconciled === 0) {
     return result;
@@ -256,7 +269,11 @@ function buildTeamLookupMaps(db) {
       teamBySportlinkId.set(String(team.sportlink_id), team.rondo_club_id);
     }
   }
-  return { teamBySportlinkId, teamByName };
+  const teamByLabel = buildUniqueTeamMap(teams.filter(t => t.game_activity).map(team => ({
+    ...team,
+    label: buildFallbackTeamName({ TeamName: team.team_name, GameTypeDescription: team.game_activity })
+  })), ['label']);
+  return { teamBySportlinkId, teamByName, teamByLabel };
 }
 
 async function syncSingleMember(options = {}) {
@@ -269,14 +286,14 @@ async function syncSingleMember(options = {}) {
     logger
   } = options;
 
-  const { teamBySportlinkId, teamByName } = buildTeamLookupMaps(db);
+  const { teamBySportlinkId, teamByName, teamByLabel } = buildTeamLookupMaps(db);
   try {
     const res = await syncMemberPlayerHistory(
       { knvb_id: knvbId, rondo_club_id: rondoClubId },
       teamRows,
       teamBySportlinkId,
       teamByName,
-      { verbose, logger }
+      { verbose, logger, teamByLabel }
     );
     return {
       success: true,
@@ -360,7 +377,7 @@ async function runSync(options = {}) {
       return result;
     }
 
-    const { teamBySportlinkId, teamByName } = buildTeamLookupMaps(db);
+    const { teamBySportlinkId, teamByName, teamByLabel } = buildTeamLookupMaps(db);
     const roleAuditMembers = await findMembersNeedingRoleAudit(db, members, { logger });
     logger.log(`Current Rondo team roles requiring source verification: ${roleAuditMembers.size}`);
 
@@ -440,7 +457,7 @@ async function runSync(options = {}) {
           teamRows,
           teamBySportlinkId,
           teamByName,
-          { verbose, logger, auditCurrentRoles: roleAuditMembers.has(member.knvb_id) }
+          { verbose, logger, teamByLabel, auditCurrentRoles: roleAuditMembers.has(member.knvb_id) }
         );
 
         if (syncResult.synced) result.synced++;

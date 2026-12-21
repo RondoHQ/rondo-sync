@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.7] - 2026-12-21
+
+### Fixed
+
+- Recheck duplicate player roles and active text-only memberships against Sportlink even when the roster is unchanged. Keep one current entry per confirmed stint and reconcile earlier team labels with dated history.
+- Match the team and role before using a cached row index. Stop the update if Rondo cannot return the existing history.
+
 ## [0.21.6] - 2026-12-21
 
 ### Fixed
