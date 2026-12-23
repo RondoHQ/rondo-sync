@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.21.8] - 2026-12-23
+
+### Fixed
+
+- Clear a child's birthday from a duplicate Laposta parent entry when Sportlink and a second active entry confirm the parent's own date. Preserve subscriptions and verify each correction.
+
 ## [0.21.7] - 2026-12-21
 
 ### Fixed

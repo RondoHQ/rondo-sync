@@ -189,3 +189,71 @@ test('submission reconciles only after success on all lists and reports cleanup 
     assert.equal(result.success, ['success', 'single-list'].includes(scenario));
   }
 });
+
+function birthdayFixture(t) {
+  const f = fixture(t);
+  f.data.Members[0].DateOfBirth = '2012-04-03';
+  f.data.Members.push({ PublicPersonId: 'PARENT', FirstName: 'Parent', LastName: 'Example',
+    Email: 'parent@example.test', EmailAlternative: null, DateOfBirth: '1980-05-04' });
+  const copy = f.remote[0].members[0];
+  copy.custom_fields = { voornaam: 'Parent Example', oudervan: 'Child Example', geboortedatum: '2012-04-03 00:00:00' };
+  const adult = f.remote[1].members[0];
+  Object.assign(adult.custom_fields, { relatiecode: 'PARENT', geboortedatum: '1980-05-04 00:00:00' });
+  f.dependencies.updateMember = async (id, memberId, changes) => {
+    f.calls.push([id, memberId, changes]);
+    Object.assign(copy.custom_fields, changes.custom_fields);
+  };
+  return { ...f, copy, adult };
+}
+
+test('removes only the inherited date, verifies active status and leaves subscriptions alone', async t => {
+  const { dependencies, calls, copy } = birthdayFixture(t);
+  const preview = await syncStaleLapostaIdentities({ dependencies });
+  assert.equal(preview.results[0].action, 'clear-birthday');
+  assert.deepEqual(calls, []);
+  const result = await syncStaleLapostaIdentities({ dependencies, apply: true });
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.birthdaysCleared, 1);
+  assert.deepEqual(calls, [['one', 'old', { custom_fields: { geboortedatum: '' } }]]);
+  assert.equal(copy.state, 'active');
+  assert.equal((await syncStaleLapostaIdentities({ dependencies })).candidates, 0);
+});
+
+test('rejects uncertain parent birthdays and respects mailbox scope', async t => {
+  for (const change of [
+    f => { f.copy.custom_fields.relatiecode = 'OTHER'; },
+    f => { f.copy.custom_fields.oudervan = 'Someone Else'; },
+    f => { f.copy.custom_fields.geboortedatum = '1999-04-03'; },
+    f => { f.copy.state = 'unsubscribed'; },
+    f => { f.adult.state = 'unsubscribed'; },
+    f => { f.adult.custom_fields.geboortedatum = '1990-01-02'; },
+    f => { f.data.Members[0].EmailAlternative = f.copy.email; },
+    f => { f.data.Members[0].EmailAddressParent1 = null; },
+    f => { f.data.Members[1].DateOfBirth = '2012-04-03'; },
+    f => { f.copy.custom_fields.voornaam = 'Someone Else'; }
+  ]) {
+    const f = birthdayFixture(t);
+    change(f);
+    assert.equal((await syncStaleLapostaIdentities({ dependencies: f.dependencies })).candidates, 0);
+  }
+  const { dependencies } = birthdayFixture(t);
+  assert.equal((await syncStaleLapostaIdentities({ dependencies, email: 'other@example.test' })).candidates, 0);
+  assert.equal((await syncStaleLapostaIdentities({ dependencies: fixture(t).dependencies, birthdaysOnly: true })).candidates, 0);
+});
+
+test('stops on concurrent changes or an unconfirmed date removal', async t => {
+  for (const concurrent of [true, false]) {
+    const { dependencies, copy, calls } = birthdayFixture(t);
+    const fetch = dependencies.fetchMembers;
+    let reads = 0;
+    dependencies.fetchMembers = (...args) => {
+      if (++reads === 3 && concurrent) copy.custom_fields.geboortedatum = '2000-02-02';
+      return fetch(...args);
+    };
+    dependencies.updateMember = async () => { calls.push('write'); throw new Error('timeout'); };
+    const result = await syncStaleLapostaIdentities({ dependencies, apply: true });
+    assert.equal(result.errors.length, 1);
+    assert.equal(result.birthdaysCleared, 0);
+    assert.deepEqual(calls, concurrent ? [] : ['write']);
+  }
+});

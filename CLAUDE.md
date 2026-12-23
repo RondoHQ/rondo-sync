@@ -436,7 +436,11 @@ identities before each unsubscribe, journal intentional removals, and verify eve
 uncertain writes without replaying them. Preserve unknown/manual entries, current
 shared primary/alternate addresses, and opt-outs. The maintenance CLI previews by
 default and accepts `--email` for a single-mailbox repair; only `--apply` writes.
-This cleanup unsubscribes rather than deleting delivery history.
+Obsolete child identities are unsubscribed to preserve delivery history.
+Use --birthdays-only to restrict cleanup to inherited dates on duplicate parent
+entries. This only clears geboortedatum when the named child, exact birthdate,
+parent address, unique member owner and correct active adult entry agree.
+Verify the entry remains active and the date is blank after every correction.
 
 Use `lib/laposta-client.js` for every Laposta call. Its shared per-process
 queue in `lib/laposta-rate-limit.js` spaces request starts by 2.5 seconds and

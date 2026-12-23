@@ -9,7 +9,7 @@ if (require.main === module) {
   if (emailIndex >= 0 && (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
     throw new Error('--email requires one valid address');
   }
-  syncStaleLapostaIdentities({ apply: args.includes('--apply'), email }).then(result => {
+  syncStaleLapostaIdentities({ apply: args.includes('--apply'), birthdaysOnly: args.includes('--birthdays-only'), email }).then(result => {
     console.log(JSON.stringify(result, null, 2));
     if (result.errors.length) process.exitCode = 1;
   }).catch(error => { console.error(error.message); process.exitCode = 1; });

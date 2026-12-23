@@ -3,7 +3,7 @@ require('dotenv/config');
 const Database = require('better-sqlite3');
 const client = require('../lib/laposta-client');
 const { DEFAULT_DB_PATH, getLatestSportlinkSnapshot, openDb, recordAutomaticUnsubscription } = require('../lib/laposta-db');
-const { normalizeEmail } = require('../lib/parent-dedupe');
+const { normalizeEmail, buildChildFullName } = require('../lib/parent-dedupe');
 
 const normalizeName = value => String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
 const ownEmails = member => [member.Email, member.EmailAlternative].map(normalizeEmail).filter(Boolean);
@@ -64,11 +64,60 @@ function buildStaleIdentityPlan(source, lists, emailFilter) {
   });
 }
 
+// A legacy parent copy can have a child's birthday even without a relation code.
+// Require a second, correct active identity for the same adult and mailbox.
+function buildParentBirthdayPlan(source, lists, emailFilter) {
+  const active = lists.flatMap(list => list.members
+    .filter(member => member.state === 'active' && member.member_id)
+    .map(member => ({ listIndex: list.index, listId: list.listId, member })));
+  return active.filter(({ member }) => {
+    const email = normalizeEmail(member.email);
+    const fields = member.custom_fields;
+    const birthday = fields?.geboortedatum?.slice(0, 10);
+    if (!email || (emailFilter && email !== normalizeEmail(emailFilter)) || !birthday || !fields.oudervan) return false;
+    const owners = source.Members.filter(person => ownEmails(person).includes(email));
+    if (owners.length !== 1) return false;
+    const [owner] = owners;
+    const name = sourceName(owner);
+    if (!name || remoteName(member) !== name || !owner.DateOfBirth || owner.DateOfBirth === birthday) return false;
+    const children = fields.oudervan.split(',').map(normalizeName);
+    const inherited = source.Members.some(child => child.DateOfBirth === birthday
+      && (!fields.relatiecode || fields.relatiecode === child.PublicPersonId)
+      && !ownEmails(child).includes(email) && sourceName(child) !== name
+      && children.includes(normalizeName(buildChildFullName(child)))
+      && [1, 2].some(n => normalizeEmail(child[`EmailAddressParent${n}`]) === email));
+    return inherited && active.some(({ member: other }) =>
+      normalizeEmail(other.email) === email && remoteName(other) === name
+      && other.custom_fields?.relatiecode === owner.PublicPersonId
+      && other.custom_fields.geboortedatum?.slice(0, 10) === owner.DateOfBirth);
+  }).map(row => ({ ...row, action: 'clear-birthday' }));
+}
+
+function cleanupPlan(source, lists, email, birthdaysOnly) {
+  const birthdays = buildParentBirthdayPlan(source, lists, email);
+  return birthdaysOnly ? birthdays : [...birthdays, ...buildStaleIdentityPlan(source, lists, email)];
+}
+
+async function clearParentBirthday(api, row) {
+  let writeError;
+  try {
+    await api.updateMember(row.listId, row.member.member_id, { custom_fields: { geboortedatum: '' } });
+  } catch (error) {
+    writeError = error;
+  }
+  const confirmed = (await api.fetchMembers(row.listId, 'active')).some(member =>
+    member.member_id === row.member.member_id && member.state === 'active'
+    && normalizeEmail(member.email) === normalizeEmail(row.member.email)
+    && remoteName(member) === remoteName(row.member)
+    && member.custom_fields?.geboortedatum === '');
+  if (!confirmed) throw writeError || new Error('Laposta did not confirm birthday removal');
+}
+
 async function syncStaleLapostaIdentities(options = {}) {
   const { apply = false, email, logger, dependencies = {} } = options;
   const api = { ...client, ...dependencies };
   const loadSource = dependencies.readSource || readSource;
-  const stats = { candidates: 0, unsubscribed: 0, results: [], errors: [] };
+  const stats = { candidates: 0, birthdaysCleared: 0, unsubscribed: 0, results: [], errors: [] };
   let db;
   try {
     const source = loadSource();
@@ -86,15 +135,14 @@ async function syncStaleLapostaIdentities(options = {}) {
       if (listId) lists.push({ index, listId, members: await api.fetchMembers(listId, 'active') });
     }
     validateSource(source);
-    const plan = buildStaleIdentityPlan(source, lists, email);
+    const plan = cleanupPlan(source, lists, email, options.birthdaysOnly);
     stats.candidates = plan.length;
     if (!apply) {
       stats.results = plan.map(row => ({ listIndex: row.listIndex, email: row.member.email,
-        memberId: row.member.member_id, name: remoteName(row.member), state: 'proposed' }));
+        memberId: row.member.member_id, name: remoteName(row.member), action: row.action || 'unsubscribe', state: 'proposed' }));
       return stats;
     }
     if (!plan.length) return stats;
-    db = (dependencies.openDb || openDb)();
     for (const row of plan) {
       try {
         // Re-read the source and every involved list before each write. Concurrent changes fail closed.
@@ -105,11 +153,20 @@ async function syncStaleLapostaIdentities(options = {}) {
         for (const list of lists) currentLists.push({ ...list, members: await api.fetchMembers(list.listId, 'active') });
         validateSource(currentSource);
         if (JSON.stringify(loadSource()) !== JSON.stringify(currentSource)) throw new Error('Sportlink snapshot changed during cleanup');
-        const current = buildStaleIdentityPlan(currentSource, currentLists, email)
-          .find(candidate => candidate.listId === row.listId && candidate.member.member_id === row.member.member_id
+        const current = cleanupPlan(currentSource, currentLists, email, options.birthdaysOnly)
+          .find(candidate => candidate.action === row.action && candidate.listId === row.listId && candidate.member.member_id === row.member.member_id
             && normalizeEmail(candidate.member.email) === normalizeEmail(row.member.email)
+            && remoteName(candidate.member) === remoteName(row.member)
+            && candidate.member.custom_fields?.geboortedatum === row.member.custom_fields?.geboortedatum
             && candidate.member.custom_fields?.relatiecode === row.member.custom_fields?.relatiecode);
         if (!current) throw new Error('Laposta identity or its replacement changed during cleanup');
+        if (current.action === 'clear-birthday') {
+          await clearParentBirthday(api, current);
+          stats.birthdaysCleared++;
+          stats.results.push({ listIndex: row.listIndex, email: row.member.email, memberId: row.member.member_id, state: 'birthday-cleared' });
+          continue;
+        }
+        db ??= (dependencies.openDb || openDb)();
         (dependencies.recordAutomaticUnsubscription || recordAutomaticUnsubscription)(
           db, row.listIndex, row.listId, current.member, 'stale-identity-cleanup'
         );
@@ -130,7 +187,7 @@ async function syncStaleLapostaIdentities(options = {}) {
         break;
       }
     }
-    logger?.log?.(`Stale Laposta identities: ${stats.unsubscribed} unsubscribes verified`);
+    logger?.log?.(`Stale Laposta identities: ${stats.unsubscribed} unsubscribes and ${stats.birthdaysCleared} birthday removals verified`);
   } catch (error) {
     stats.errors.push({ message: error.message, system: 'stale-identities-laposta' });
   } finally {
