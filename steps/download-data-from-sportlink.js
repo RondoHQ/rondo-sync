@@ -80,7 +80,7 @@ async function runDownload(options = {}) {
     }
   }
 
-  const ownsSession = !sharedPage;
+  const ownsSession = !sharedPage && !sharedSession;
   const logDebug = createDebugLogger();
 
   // When a shared page is provided, skip browser launch and login.
@@ -94,7 +94,7 @@ async function runDownload(options = {}) {
     if (sharedPage) {
       page = sharedPage;
     } else {
-      session = new SportlinkSession({
+      session ??= new SportlinkSession({
         logger: { log, verbose: logVerbose, error: logError }
       });
       page = await session.getPage();

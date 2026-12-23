@@ -83,3 +83,73 @@ test('password-only login exchanges the redirect code through the injected trans
   assert.equal(result.accessToken, 'access');
   assert.equal(step, 3);
 });
+
+test('parallel cold starts share one login across clients using the same cache', async t => {
+  const fs = require('node:fs');
+  const dir = fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'sportlink-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let logins = 0;
+  const options = {
+    cacheFile: dir + '/tokens.json', credentials: { username: 'test', password: 'test' },
+    fetchImpl: async url => {
+      if (url.includes('/auth?')) {
+        logins++;
+        return new Response('<form action="https://idm.sportlink.com/login"></form>');
+      }
+      if (url.endsWith('/login')) return new Response(null, { status: 302, headers: { location: 'https://clubweb.sportlink.com/#code=test' } });
+      if (url.endsWith('/token')) return json({ access_token: 'access', refresh_token: 'refresh' });
+      return json({});
+    }
+  };
+  const clients = [new SportlinkApi(options), new SportlinkApi(options)];
+  await Promise.all(Array.from({ length: 16 }, (_, i) => clients[i % 2].call('user/ClubAuthorizations')));
+  assert.equal(logins, 1);
+  assert.deepEqual(fs.readdirSync(dir), ['tokens.json']);
+});
+
+test('parallel 401s share one refresh even when the last response arrives late', async () => {
+  let refreshes = 0;
+  let requests = 0;
+  const api = new SportlinkApi({ cacheFile: null, fetchImpl: async (url, opts) => {
+    if (url.endsWith('/token')) {
+      refreshes++;
+      return json({ access_token: 'new-token', refresh_token: 'new-refresh' });
+    }
+    if (opts.headers.Authorization === 'Bearer new-token') return json({});
+    if (++requests === 8) await new Promise(resolve => setImmediate(resolve));
+    return json({}, 401);
+  } });
+  api._tokens = tokens();
+  await Promise.all(Array.from({ length: 8 }, () => api.call('user/ClubAuthorizations')));
+  assert.equal(requests, 8);
+  assert.equal(refreshes, 1);
+});
+
+test('parallel missing-club errors restore the selected club once and retry only once', async () => {
+  let lookups = 0;
+  let selections = 0;
+  let reads = 0;
+  const api = new SportlinkApi({ cacheFile: null, fetchImpl: async (url, opts) => {
+    if (url.endsWith('/ClubAuthorizations')) {
+      lookups++;
+      return json({ ClubAuthorizations: [{ ClubId: 'club', UnionId: 'KNVB', IsSelected: true }] });
+    }
+    if (url.endsWith('/SelectClub')) {
+      selections++;
+      assert.equal(opts.method, 'PUT');
+      assert.equal(opts.headers['X-Navajo-Instance'], 'Generic');
+      assert.deepEqual(JSON.parse(opts.body), { ClubId: 'club', UnionId: 'KNVB' });
+      return json(JSON.parse(opts.body));
+    }
+    reads++;
+    if (reads <= 2 || url.endsWith('/ClubTeams')) {
+      return json({ Error: true, Message: 'missing club', ViolationCodes: ['NOT_AUTHORIZED_MISSING_CLUB'] }, 420);
+    }
+    return json({ Team: [] });
+  } });
+  api._tokens = tokens();
+  const results = await Promise.allSettled([api.call('team/UnionTeams'), api.call('team/ClubTeams')]);
+  assert.deepEqual(results[0].value, { Team: [] });
+  assert.match(results[1].reason.message, /missing club/);
+  assert.deepEqual({ lookups, selections, reads }, { lookups: 1, selections: 1, reads: 4 });
+});

@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.21.9] - 2026-12-23
+
+### Fixed
+
+- Share Sportlink login and token renewal across concurrent requests and scheduled jobs. Restore a missing club selection before falling back to the browser. Reuse the people sync browser for onboarding and skip opening it for an empty inventory.
+
 ## [0.21.8] - 2026-12-23
 
 ### Fixed

@@ -229,7 +229,7 @@ async function runPeopleSync(options = {}) {
     const downloadStepId = tracker.startStep('sportlink-download');
     let downloadResult;
     try {
-      downloadResult = await runDownload({ logger, verbose, api: sportlinkApi });
+      downloadResult = await runDownload({ logger, verbose, api: sportlinkApi, session: sportlinkSession });
     } catch (downloadErr) {
       const errorMsg = `Sportlink download failed: ${downloadErr.message}`;
       logger.error(errorMsg);
@@ -475,7 +475,7 @@ async function runPeopleSync(options = {}) {
 
     const onboardingStep = tracker.startStep('onboarding-source-checks');
     try {
-      const checked = await runSourceChecks({ ...downloadResult, page: await sportlinkSession.getPage(), session: sportlinkSession, logger });
+      const checked = await runSourceChecks({ ...downloadResult, session: sportlinkSession, logger });
       stats.onboarding = checked;
       stats.errors.push(...checked.errors.map(error => ({ ...error, system: 'onboarding' })));
       tracker.endStep(onboardingStep, {

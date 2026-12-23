@@ -100,3 +100,12 @@ test('a healthy mapping does not clear the completed sync hash', async t => {
   await resolveSourceIdentity(f.db, 'SOURCE', async () => ({ body: { id: 10, fields: { knvb_id: 'SOURCE' } } }));
   assert.deepEqual(f.row(), before);
 });
+
+test('empty onboarding inventory does not start a Sportlink session', async () => {
+  const result = await runSourceChecks({
+    members: [], observedAt: new Date().toISOString(), sourceComplete: true,
+    session: { getPage: () => assert.fail('unexpected browser login') },
+    request: async () => ({ body: { pending_count: 0, checks: [] } })
+  });
+  assert.equal(result.checked, 0);
+});

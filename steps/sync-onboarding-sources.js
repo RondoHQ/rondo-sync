@@ -74,7 +74,9 @@ async function runSourceChecks({ members, observedAt, sourceComplete, page, sess
     observed_at: observedAt, sources: members.map(sourceRecord), check_ids: checkIds
   })).body;
   const result = { checked: 0, complete: 0, pending: inventory.pending_count, errors: [], deferred: [] };
-  if (inventoryOnly) return result;
+  if (inventoryOnly || !inventory.checks.length) return result;
+  // Open once after inventory, so a failed login cannot repeat per member.
+  if (!page && session) page = await session.getPage();
   const byId = new Map(members.map(member => [member.PublicPersonId, member]));
   const db = openDatabase();
   try {
