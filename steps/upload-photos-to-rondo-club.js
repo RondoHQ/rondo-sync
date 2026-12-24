@@ -163,13 +163,14 @@ function uploadPhotoToRondoClub(rondoClubId, photoPath, options = {}) {
   });
 }
 
-/**
- * Delete photo from Rondo Club WordPress
- * @param {number} rondoClubId - WordPress person post ID
- * @param {Object} options - Logger and verbose options
- * @returns {Promise<void>}
- */
-function deletePhotoFromRondoClub(rondoClubId, options = {}) {
+const deletionSkips = new Map([
+  ['absent', 'Foto al afwezig; geen verwijdering nodig'],
+  ['manual_photo_protected', 'Handmatige Rondo-foto behouden'],
+  ['unverified_photo', 'Foto behouden: Sportlink-herkomst niet bevestigd']
+]);
+
+function deletePhotoFromRondoClub(rondoClubId, knvbId, options = {}) {
+  const payload = JSON.stringify({ knvb_id: knvbId });
   return new Promise((resolve, reject) => {
     try {
       validateCredentials();
@@ -202,7 +203,8 @@ function deletePhotoFromRondoClub(rondoClubId, options = {}) {
       method: 'DELETE',
       headers: {
         'Authorization': authHeader,
-        'Content-Type': 'application/json'
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(payload)
       },
       timeout: 30000 // 30 second timeout
     };
@@ -216,12 +218,15 @@ function deletePhotoFromRondoClub(rondoClubId, options = {}) {
       res.on('end', () => {
         logVerbose(`Response status: ${res.statusCode}`);
 
-        if (res.statusCode >= 200 && res.statusCode < 300) {
-          resolve();
+        let body;
+        try { body = JSON.parse(data); } catch { /* Reject unconfirmed responses below. */ }
+        if (res.statusCode !== 200) {
+          const code = body?.code === 'rest_no_route' ? ': rest_no_route' : '';
+          reject(new Error(`Rondo Club photo DELETE failed (${res.statusCode})${code}`));
+        } else if (body?.success === true && (body.outcome === 'deleted' || deletionSkips.has(body.outcome))) {
+          resolve(body.outcome);
         } else {
-          const error = new Error(`Rondo Club API error (${res.statusCode})`);
-          error.details = data;
-          reject(error);
+          reject(new Error('Photo deletion was not confirmed'));
         }
       });
     });
@@ -243,7 +248,7 @@ function deletePhotoFromRondoClub(rondoClubId, options = {}) {
       reject(timeoutError);
     });
 
-    req.end();
+    req.end(payload);
   });
 }
 
@@ -386,7 +391,6 @@ async function runPhotoSync(options = {}) {
         logger.verbose(`Deleting photo ${i + 1}/${membersToDelete.length}: ${member.knvb_id}`);
 
         let localDeleted = false;
-        let rondoClubDeleted = false;
         let deleteError = null;
 
         // Delete from local storage
@@ -405,21 +409,17 @@ async function runPhotoSync(options = {}) {
         // Delete from Rondo Club if member has rondo_club_id
         if (member.rondo_club_id) {
           try {
-            await deletePhotoFromRondoClub(member.rondo_club_id, options);
-            rondoClubDeleted = true;
-            result.delete.deleted++;
-            record(member, 'deleted');
-          } catch (error) {
-            // 404 means no photo exists on Rondo Club - that's the desired state
-            if (error.message.includes('404')) {
-              rondoClubDeleted = true;
-              result.delete.skipped++;
-              record(member, 'skipped', 'Foto al afwezig; geen verwijdering nodig');
+            const outcome = await deletePhotoFromRondoClub(member.rondo_club_id, member.knvb_id, options);
+            if (outcome === 'deleted') {
+              result.delete.deleted++;
+              record(member, 'deleted');
             } else {
-              deleteError = error.message;
-              record(member, 'failed', error.message);
+              result.delete.skipped++;
+              record(member, 'skipped', deletionSkips.get(outcome));
             }
-            // Continue - clear state anyway
+          } catch (error) {
+            deleteError = error.message;
+            record(member, 'failed', error.message);
           }
         } else {
           result.delete.skipped++;

@@ -8,6 +8,7 @@ const { logPhotoEvent } = require('../lib/photo-sync-log');
 test('HTTP 200 protected-photo skips do not count or log as changed; actual saves do', async () => {
   const originalLoad = Module._load;
   let responseBody = { success: true, skipped: true, reason: 'manual_photo_protected' };
+  let deletion;
   let statusCode = 200;
   let state = 'downloaded';
   const lines = [];
@@ -28,7 +29,8 @@ test('HTTP 200 protected-photo skips do not count or log as changed; actual save
       if (request === 'https') return {
         request: (_options, callback) => {
           const req = new EventEmitter();
-          req.end = () => queueMicrotask(() => {
+          req.end = payload => queueMicrotask(() => {
+            if (_options.method === 'DELETE') deletion = [_options.path, JSON.parse(payload)];
             const response = new EventEmitter();
             response.statusCode = statusCode;
             callback(response);
@@ -83,14 +85,33 @@ test('HTTP 200 protected-photo skips do not count or log as changed; actual save
     member.rondo_club_id = 123;
 
     state = 'pending_delete';
-    statusCode = 500;
-    assert.equal((await runPhotoSync({ logger })).delete.deleted, 0);
-    assert.equal(state, 'pending_delete');
-    statusCode = 404;
-    const absent = await runPhotoSync({ logger });
-    assert.equal(absent.delete.deleted, 0);
-    assert.equal(absent.delete.skipped, 1);
-    assert.equal(absent.results[0].status, 'skipped');
+    for (const [status, body] of [
+      [500, {}], [404, { code: 'rest_no_route' }], [404, { code: 'missing_person' }],
+      [403, {}], [409, {}], [200, 'bad json'], [200, { success: true }],
+      [200, { success: false, outcome: 'deleted' }], [200, { success: true, outcome: 'unknown' }]
+    ]) {
+      statusCode = status;
+      responseBody = body;
+      const failed = await runPhotoSync({ logger });
+      assert.equal(failed.success, false);
+      assert.equal(failed.delete.deleted, 0);
+      assert.equal(failed.delete.skipped, 0);
+      assert.equal(failed.results[0].status, 'failed');
+      assert.equal(state, 'pending_delete');
+      if (body.code === 'rest_no_route') assert.match(failed.delete.errors[0].message, /rest_no_route/);
+    }
+    assert.deepEqual(deletion, ['/wp-json/rondo/v1/people/123/photo', { knvb_id: 'TEST001' }]);
+    statusCode = 200;
+    for (const outcome of ['deleted', 'absent', 'manual_photo_protected', 'unverified_photo']) {
+      state = 'pending_delete';
+      responseBody = { success: true, outcome };
+      const result = await runPhotoSync({ logger });
+      assert.equal(result.success, true);
+      assert.equal(result.delete.deleted, outcome === 'deleted' ? 1 : 0);
+      assert.equal(result.delete.skipped, outcome === 'deleted' ? 0 : 1);
+      assert.equal(result.results[0].status, outcome === 'deleted' ? 'deleted' : 'skipped');
+      assert.equal(state, 'no_photo');
+    }
   } finally {
     Module._load = originalLoad;
     delete require.cache[modulePath];

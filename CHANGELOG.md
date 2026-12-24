@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.21.14] - 2026-12-24
+
+### Fixed
+
+- Send the KNVB ID on Club photo deletion and require an explicit outcome. Missing routes and unconfirmed responses stay pending for retry.
+
 ## [0.21.13] - 2026-12-24
 
 ### Security
