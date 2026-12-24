@@ -55,8 +55,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
 
-      # better-sqlite3 is a native module; npm ci builds or fetches a prebuild
-      # for this Node version, which is itself worth catching on a bump.
+      # Test the bundled native binaries with the same install policy as production.
       - name: Install dependencies
         run: npm ci
 

@@ -11,7 +11,7 @@ async function deliver(line, recipient, mail, from) {
       request[0] !== recipient || typeof request[1] !== 'string' ||
       !/^[0-9]{8}$/.test(request[1])) return false;
 
-  const response = await mail.email.from('Rondo Security <' + from + '>')
+  const response = await mail.emails.compose().from('Rondo Security <' + from + '>')
     .to(recipient).subject('[Rondo Demo] Inlogcode')
     .text('Je verificatiecode voor demo.rondo.club is ' + request[1] + '. Deel deze code met niemand.')
     .send();
@@ -23,7 +23,7 @@ async function main() {
   const recipient = fs.readFileSync(process.env.CREDENTIALS_DIRECTORY + '/recipient', 'utf8').trim();
   const env = load('dotenv').parse(fs.readFileSync('/srv/rondo-sync/.env'));
   const { Lettermint } = load('lettermint');
-  const mail = new Lettermint({ apiToken: env.LETTERMINT_API_TOKEN });
+  const mail = new Lettermint({ sendingToken: env.LETTERMINT_API_TOKEN });
   let line = '';
   for await (const chunk of process.stdin) {
     line += chunk.toString();

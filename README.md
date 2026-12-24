@@ -207,10 +207,10 @@ All times in Europe/Amsterdam timezone.
 
 ## Quick Start
 
-**Prerequisites:** Node.js 18+, a Sportlink Club account with TOTP 2FA configured.
+**Prerequisites:** Node.js 22+, a Sportlink Club account with TOTP 2FA configured.
 
 ```bash
-npm install
+npm ci
 npx playwright install chromium
 cp .env.example .env  # Fill in your credentials
 ```
