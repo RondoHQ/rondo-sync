@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.10] - 2026-12-24
+
+### Fixed
+
+- Recover repeated losses of club selection within one Sportlink session and wait for the authenticated page before reusing a browser.
+- Report daily Sportlink sign-ins, failures, cache reuse, token refreshes and club selection separately with `npm run sportlink:logins` (Europe/Amsterdam).
+
 ## [0.21.9] - 2026-12-23
 
 ### Fixed

@@ -153,3 +153,28 @@ test('parallel missing-club errors restore the selected club once and retry only
   assert.match(results[1].reason.message, /missing club/);
   assert.deepEqual({ lookups, selections, reads }, { lookups: 1, selections: 1, reads: 4 });
 });
+
+test('club selection can expire twice within one token, including late parallel failures', async () => {
+  let selections = 0;
+  let missing = true;
+  const api = new SportlinkApi({ cacheFile: null, fetchImpl: async (url, opts) => {
+    if (url.endsWith('/ClubAuthorizations')) return json({ ClubAuthorizations: [{ ClubId: 'club', UnionId: 'KNVB' }] });
+    if (url.endsWith('/SelectClub')) {
+      selections++;
+      missing = false;
+      return json(JSON.parse(opts.body));
+    }
+    if (missing) {
+      if (url.endsWith('/NonPlayers')) await new Promise(resolve => setImmediate(resolve));
+      return json({ Error: true, ViolationCodes: ['NOT_AUTHORIZED_MISSING_CLUB'] }, 420);
+    }
+    return json({ ok: true });
+  } });
+  api._tokens = tokens();
+  for (let i = 1; i <= 2; i++) {
+    missing = true;
+    const results = await Promise.all([api.call('team/Players'), api.call('team/NonPlayers')]);
+    assert.deepEqual(results, [{ ok: true }, { ok: true }]);
+    assert.equal(selections, i);
+  }
+});
