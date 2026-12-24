@@ -26,7 +26,7 @@ require('dotenv').config({quiet:true});
 const {Lettermint}=require('lettermint');
 const {to,text}=JSON.parse(require('fs').readFileSync(0,'utf8'));
 const mail=new Lettermint({apiToken:process.env.LETTERMINT_API_TOKEN});
-mail.email.from('Rondo SYNC <'+process.env.LETTERMINT_FROM_EMAIL+'>')
+mail.email.from('Rondo Security <'+process.env.LETTERMINT_FROM_EMAIL+'>')
 .to(to).subject('[Rondo] Security alert').text(text).send()
 .then(r=>{if(!r?.message_id && !r?.id)process.exitCode=1})
 .catch(()=>{process.exitCode=1});
