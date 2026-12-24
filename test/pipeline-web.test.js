@@ -74,11 +74,28 @@ test('dashboard pipelines have authenticated history and Twelve can be started m
   assert.deepEqual(launches[0].args, ['twelve']);
   assert.equal(launches[0].options.detached, true);
 
-  for (const method of ['GET', 'POST']) {
-    assert.equal((await app.inject({ method, url: '/api/sync/twelve' })).statusCode, 401);
-    assert.equal((await app.inject({ method, url: '/api/sync/twelve', headers: { 'x-sync-api-key': 'wrong' } })).statusCode, 403);
+  const source = '192.0.2.10';
+  const apiHeaders = { 'x-sync-api-key': process.env.SYNC_API_KEY, 'x-forwarded-for': source };
+  const url = '/api/sync/twelve';
+  for (const missing of ['', 'not-an-ip']) {
+    process.env.SYNC_API_SOURCE_IP = missing;
+    assert.equal((await app.inject({ url, headers: apiHeaders })).statusCode, 503);
   }
-  const apiHeaders = { 'x-sync-api-key': process.env.SYNC_API_KEY, 'x-forwarded-for': '192.0.2.10' };
+  // Keep failed authentication attempts in their own rate-limit bucket.
+  process.env.SYNC_API_SOURCE_IP = '127.0.0.1';
+  for (const method of ['GET', 'POST']) {
+    assert.equal((await app.inject({ method, url })).statusCode, 401);
+    assert.equal((await app.inject({ method, url, headers: { 'x-sync-api-key': 'wrong' } })).statusCode, 403);
+  }
+  process.env.SYNC_API_SOURCE_IP = source;
+  // Direct clients cannot set their own source, nor can a client prepend a trusted address.
+  assert.equal((await app.inject({ url, headers: apiHeaders, remoteAddress: '192.0.2.55' })).statusCode, 403);
+  const spoofed = { ...apiHeaders, 'x-forwarded-for': source + ', 192.0.2.55', 'x-real-ip': source, 'cf-connecting-ip': source };
+  for (const [method, target] of [['GET', '/api/club-directory'], ['GET', '/api/club-directory/TEST001'],
+    ['POST', '/api/sync/individual'], ['GET', url], ['POST', url]]) {
+    assert.equal((await app.inject({ method, url: target, headers: spoofed })).statusCode, 403);
+  }
+  assert.equal(launches.length, 1);
   assert.deepEqual((await app.inject({ url: '/api/sync/twelve', headers: apiHeaders })).json(), { running: false, last_run: null });
   const apiStart = await app.inject({ method: 'POST', url: '/api/sync/twelve', headers: apiHeaders, payload: { pipeline: 'people', scheduled: true } });
   assert.equal(apiStart.statusCode, 200);

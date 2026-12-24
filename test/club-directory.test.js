@@ -91,6 +91,8 @@ test('JSON errors map to stable directory errors: 401 = expired session, other =
 });
 
 test('HTTP routes enforce the existing API key and redact unexpected errors', async () => {
+  const previousSource = process.env.SYNC_API_SOURCE_IP;
+  process.env.SYNC_API_SOURCE_IP = '127.0.0.1';
   const previous = process.env.SYNC_API_KEY; process.env.SYNC_API_KEY = 'test-directory-key';
   const app = fastify(); let calls = 0;
   registerClubDirectoryRoutes(app, { search: async () => { calls++; return { clubs: [] }; }, detail: async () => { const e = new Error('private token'); e.statusCode = 500; throw e; }, close: async () => {} });
@@ -102,5 +104,9 @@ test('HTTP routes enforce the existing API key and redact unexpected errors', as
     assert.equal(good.statusCode, 200); assert.equal(good.headers['cache-control'], 'private, no-store');
     const bad = await app.inject({ url: '/api/club-directory/TEST001', headers: { 'x-sync-api-key': 'test-directory-key' } });
     assert.equal(bad.statusCode, 502); assert.ok(!bad.body.includes('private token'));
-  } finally { await app.close(); if (previous === undefined) delete process.env.SYNC_API_KEY; else process.env.SYNC_API_KEY = previous; }
+  } finally {
+    await app.close();
+    if (previousSource === undefined) delete process.env.SYNC_API_SOURCE_IP; else process.env.SYNC_API_SOURCE_IP = previousSource;
+    if (previous === undefined) delete process.env.SYNC_API_KEY; else process.env.SYNC_API_KEY = previous;
+  }
 });

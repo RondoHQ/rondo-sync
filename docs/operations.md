@@ -9,6 +9,21 @@ ssh root@46.202.155.16
 cd /home/rondo
 ```
 
+## Club and Sync authentication
+
+Set `SYNC_API_SOURCE_IP` in Sync’s private `.env` to the exact public egress IP of Club.
+Restart `rondo-sync-web` after changes. Requests to the club directory, individual sync
+and Twelve must come from that address and present the shared API key. Keep Fastify
+on 127.0.0.1 behind nginx. The local proxy must append its verified client address
+to X-Forwarded-For or overwrite the header with that address.
+
+For the other direction, define `RONDO_SYNC_SOURCE_IP` in Club’s private wp-config.php
+with Sync’s egress IP. Set `RONDO_SYNC_APP_UUID` to the UUID of its WordPress application
+password. The MU plugin checks the UUID or the name `rondo-sync` against REMOTE_ADDR.
+Trust client address headers only from configured proxy networks in nginx.
+When moving either host, update the corresponding address and verify the Twelve status
+request from Club and the application password introspection endpoint from Sync.
+
 ## Checking Sync Status
 
 ### View Cron Schedule

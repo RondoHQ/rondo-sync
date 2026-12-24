@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.21.13] - 2026-12-24
+
+### Security
+
+- Require the Club server address and API key for directory lookups, individual syncs and Twelve. Only trust the client address appended by the local nginx proxy.
+
 ## [0.21.12] - 2026-12-24
 
 ### Fixed
