@@ -31,6 +31,17 @@ class AuditTest(unittest.TestCase):
                 audit_pull.main()
             ping.assert_not_called()
 
+    def test_same_user_password_changes_survive_overlap(self):
+        now = 1800000000
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.execute('CREATE TABLE checkpoint(id INTEGER PRIMARY KEY, through INTEGER)')
+            event = json.dumps([now*1000000,'app_password_removed',1,''])
+            for offset in (0, 60, 120):
+                audit_pull.ingest(db,[event,event],now+offset)
+            self.assertEqual(db.execute('SELECT count(*) FROM events').fetchone()[0],2)
+            with self.assertRaises(ValueError):
+                audit_pull.ingest(db,[json.dumps([now*1000000,'app_password_removed',1,'occurrence 3'])],now)
+
     def test_retry_and_retention(self):
         now = 1800000000
         with closing(sqlite3.connect(':memory:')) as db:

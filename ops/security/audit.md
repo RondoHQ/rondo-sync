@@ -4,7 +4,9 @@ The primary security timer runs watch.py each minute. It prints only event
 categories and numbers for the collector, including denied integration requests,
 blocked sensitive paths, administrator and application-password changes, integrity
 counts and successful checks. Account events use the WordPress user ID. No
-credential UUIDs, HTTP parameters or request bodies are exported.
+credential UUIDs, HTTP parameters or request bodies are exported. When several
+application passwords change for one user in the same microsecond, the collector
+numbers repeated entries locally so overlapping pulls preserve the original count.
 
 On srv1 the dedicated rondo-audit account uses a root-owned SSH authorized_keys
 file with a single yolo1 source restriction, restrict and a forced command running

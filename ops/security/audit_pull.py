@@ -19,6 +19,7 @@ def ingest(db, lines, now):
     db.execute('''CREATE TABLE IF NOT EXISTS events(
         stamp INTEGER, event TEXT, value INTEGER, detail TEXT, received INTEGER,
         PRIMARY KEY(stamp,event,value,detail))''')
+    occurrences = {}
     for line in lines:
         stamp, kind, value, detail = json.loads(line)
         if not (type(stamp) is int and (now-8*86400)*1000000 <= stamp <= (now+120)*1000000
@@ -30,6 +31,13 @@ def ingest(db, lines, now):
                 raise ValueError('Unexpected login record')
         elif detail:
             raise ValueError('Unexpected extra field')
+        # journald can stamp multiple password changes for one user with
+        # the same microsecond. Each pull includes the entire timestamp.
+        if kind in ('app_password_added', 'app_password_removed'):
+            key = stamp, kind, value
+            occurrences[key] = occurrences.get(key, 0) + 1
+            if occurrences[key] > 1:
+                detail = 'occurrence %d' % occurrences[key]
         db.execute('INSERT OR IGNORE INTO events VALUES (?,?,?,?,?)',(stamp,kind,value,detail,now))
     db.execute('DELETE FROM events WHERE received < ?', (now-90*86400,))
     db.execute('INSERT OR REPLACE INTO checkpoint VALUES (1,?)',(now,))
