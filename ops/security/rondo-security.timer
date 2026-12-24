@@ -1,0 +1,10 @@
+[Unit]
+Description=Review Rondo security events every minute
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=3s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

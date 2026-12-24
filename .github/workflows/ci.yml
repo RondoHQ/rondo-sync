@@ -40,3 +40,6 @@ jobs:
         run: |
           python3 -m unittest discover -s ops/backups/tests
           sh -n ops/backups/access.sh
+
+      - name: Check security monitor
+        run: python3 -m unittest discover -s ops/security
