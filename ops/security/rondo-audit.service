@@ -1,0 +1,17 @@
+[Unit]
+Description=Collect Rondo security events from srv1
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=rondo-audit
+UMask=0077
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/rondo-audit-pull.py
+TimeoutStartSec=55
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/rondo-audit
+NoNewPrivileges=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes

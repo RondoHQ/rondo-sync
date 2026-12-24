@@ -180,6 +180,22 @@ def save(state):
     tmp.write_text(json.dumps(state))
     tmp.replace(STATE)
 
+def audit(state, items, counts):
+    """Emit category counts before email aggregation, including removed credentials."""
+    if items is not None:
+        before = set(state.get('items',items))
+        for action, changes in [('added',set(items)-before),('removed',before-set(items))]:
+            for entry in changes:
+                parts = entry.split()
+                label = 'admin' if parts[0]=='administrator' else 'app_password'
+                print(f'RONDO-AUDIT {label}_{action} {int(parts[-1] if label=="admin" else parts[-2])}',flush=True)
+    for name,value in counts.items():
+        key = name.lower().replace('wordpress files ','files_').replace(' monitor failure','_failure')
+        if key in EVENTS or key in ('files_added','files_changed','files_removed',
+                                    'wordpress_failure','nginx_failure','integrity_failure'):
+            print(f'RONDO-AUDIT {key} {int(value)}',flush=True)
+
+
 def main():
     if sys.argv[1:] == ['--baseline']:
         data = inventory()
@@ -213,6 +229,7 @@ def main():
             counts['integrity monitor failure'] = 1
             print('Integrity scan failed',file=sys.stderr)
     healthy = not any(k.endswith('monitor failure') for k in counts)
+    audit(state,items,counts)
     alerts = update(state,items,counts,now)
     save(state)
     if alerts:
@@ -225,6 +242,7 @@ def main():
         print('Security digest accepted')
     if healthy:
         heartbeat()
+        print('RONDO-AUDIT check 1',flush=True)
 
 if __name__ == '__main__':
     main()

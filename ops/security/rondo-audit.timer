@@ -1,0 +1,10 @@
+[Unit]
+Description=Collect Rondo security events each minute
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=5s
+Persistent=true
+
+[Install]
+WantedBy=timers.target
