@@ -136,3 +136,18 @@ test('running rows are never swept by age', () => {
   assert.ok(alive(tracker, stuck), 'running rows are left for _markStaleRunning');
   tracker.db.close();
 });
+
+test('reverse contact survives an unsuccessful run and idle checks stay in history', () => {
+  reset();
+  const summary = id => JSON.parse(db.prepare('SELECT summary_json FROM runs WHERE id = ?').get(id).summary_json);
+  const idle = new RunTracker('reverse');
+  const idleId = idle.startRun();
+  idle.endRun('success', { synced: 0 });
+  assert.equal(summary(idleId).sportlinkContact, false);
+  const tracker = new RunTracker('reverse');
+  const id = tracker.startRun();
+  tracker.markSportlinkContact();
+  assert.equal(summary(id).sportlinkContact, true);
+  tracker.endRun('failure', { error: 'failed' });
+  assert.deepEqual(summary(id), { sportlinkContact: true, error: 'failed' });
+});

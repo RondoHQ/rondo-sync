@@ -41,11 +41,12 @@ async function runAllFieldsReverseSync(options = {}) {
     }
 
     const stepId = tracker.startStep('sportlink-update');
-    const fieldResult = await runReverseSyncMultiPage({ verbose, logger, knvbId });
+    const onSportlinkContact = () => tracker.markSportlinkContact();
+    const fieldResult = await runReverseSyncMultiPage({ onSportlinkContact, verbose, logger, knvbId });
     const parentResult = knvbId
       ? { success: true, synced: 0, failed: 0, results: [] }
-      : await runParentSlotSync({ verbose, logger });
-    const photoResult = await runPhotoSync({ verbose, logger, knvbId });
+      : await runParentSlotSync({ onSportlinkContact, verbose, logger });
+    const photoResult = await runPhotoSync({ onSportlinkContact, verbose, logger, knvbId });
     const result = {
       success: fieldResult.success && parentResult.success && photoResult.success,
       synced: fieldResult.synced + parentResult.synced + photoResult.synced,

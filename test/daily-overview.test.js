@@ -20,7 +20,7 @@ test('Amsterdam calendar days include both hours when clocks go back', () => {
   const now = new Date('2026-10-25T23:59:00Z');
   const load = () => ['2026-10-24T21:59Z', '2026-10-24T22:00Z', '2026-10-25T00:15Z',
     '2026-10-25T01:15Z', '2026-10-25T22:59Z', '2026-10-25T23:00Z']
-    .map(started_at => ({ started_at, pipeline: 'reverse', outcome: 'success', summary_json: '{}' }));
+    .map(started_at => ({ started_at, pipeline: 'reverse', outcome: 'success', summary_json: JSON.stringify({ sportlinkContact: true }) }));
   const result = overview('2026-10-25', { now, load, logs: () => [] });
   assert.equal(result.selected.runs, 4);
   assert.equal(result.groups.length, 1);
@@ -63,9 +63,31 @@ test('daily page requires auth, scopes results to this club and links failed and
 test('day totals reflect earlier writes even when the last run was idle', () => {
   const load = () => [0, 3, 5].map(synced => ({
     started_at: '2025-01-02T10:00:00Z', pipeline: 'reverse', outcome: 'success',
-    summary_json: JSON.stringify({ synced })
+    summary_json: JSON.stringify({ synced, sportlinkContact: true })
   }));
   const result = overview('2025-01-02', { load, logs: () => [] });
   assert.equal(result.groups[0].totals.get('wijzigingen verstuurd'), 8);
   assert.equal(result.groups[0].runs[0].text, '');
+});
+
+test('only reverse runs with Sportlink contact count in the week and daily details', () => {
+  const load = () => [
+    ['reverse', 'success', { synced: 0 }],
+    ['reverse', 'success', { synced: 1 }],
+    ['reverse', 'success', { sportlinkContact: false }],
+    ['reverse', 'success', { sportlinkContact: true, synced: 0 }],
+    ['reverse', 'failure', { sportlinkContact: true }],
+    ['reverse', 'failure', { sportlinkContact: false }],
+    ['reverse', 'running', null],
+    ['people', 'success', {}]
+  ].map(([pipeline, outcome, summary], id) => ({
+    id, pipeline, outcome, summary_json: JSON.stringify(summary), started_at: '2025-01-02T10:00:00Z'
+  }));
+  const options = { load, logs: () => [], now: new Date('2025-01-03T12:00Z') };
+  const day = overview('2025-01-02', options);
+  assert.equal(day.selected.runs, 4);
+  assert.equal(day.selected.issues, 1);
+  assert.equal(day.selected.running, 0);
+  assert.deepEqual(day.groups.flatMap(group => group.runs.map(r => r.id)), [1, 3, 4, 7]);
+  assert.equal(overview('2025-01-03', options).days.at(-2).runs, 4);
 });

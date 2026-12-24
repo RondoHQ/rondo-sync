@@ -35,3 +35,16 @@ test('cached browser waits for the SPA redirect before accepting a session', asy
   assert.equal(await session._tryReuse({}), false);
   assert.equal(closed, true);
 });
+
+test('reports only the first Sportlink response even if authentication fails', async () => {
+  let contacts = 0;
+  const session = new SportlinkSession({ onSportlinkContact: () => contacts++ });
+  const context = new (require('node:events').EventEmitter)();
+  const respond = url => context.emit('response', { url: () => url, status: () => 401 });
+  session._observeContact(context);
+  respond('https://example.org/');
+  assert.equal(contacts, 0);
+  respond('https://idm.sportlink.com/realms/test');
+  respond('https://clubweb.sportlink.com/');
+  assert.equal(contacts, 1);
+});

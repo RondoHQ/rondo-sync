@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.21.12] - 2026-12-24
+
+### Fixed
+
+- Count reverse syncs in Dagoverzicht only after a Sportlink response. Keep all scheduled checks in the pipeline history.
+
 ## [0.21.11] - 2026-12-24
 
 ### Added
