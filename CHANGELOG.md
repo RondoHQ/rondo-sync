@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.21.11] - 2026-12-24
+
+### Added
+
+- Add Dagoverzicht to the authenticated dashboard with seven-day navigation, Sportlink login counts, sync results by pipeline and links to individual runs.
+
 ## [0.21.10] - 2026-12-24
 
 ### Fixed

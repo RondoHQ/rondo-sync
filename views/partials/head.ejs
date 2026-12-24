@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <% if (page !== 'beheer') { %>
+  <% if (page !== 'beheer' && page !== 'daily') { %>
     <meta http-equiv="refresh" content="<%= typeof refreshInterval !== 'undefined' ? refreshInterval : 60 %>">
   <% } %>
   <title><%= title %> - Rondo Sync</title>
@@ -21,6 +21,7 @@
       </h1>
       <nav>
         <a href="/" class="<%= page === 'overview' ? 'active' : '' %>">Overview</a>
+        <a href="/dagoverzicht" class="<%= page === 'daily' ? 'active' : '' %>">Dagoverzicht</a>
         <a href="/errors" class="<%= page === 'errors' ? 'active' : '' %>">Errors</a>
         <a href="/beheer/schedules" class="<%= page === 'beheer' ? 'active' : '' %>">Beheer</a>
       </nav>

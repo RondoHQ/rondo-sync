@@ -1,0 +1,78 @@
+<%- include('partials/head', { title, page, user }) %>
+<% const auth = selected.auth;
+const status = {success:'Geslaagd', failure:'Mislukt', partial:'Deels gelukt', running:'Bezig'};
+const times = n => n + ' keer'; %>
+<section class="daily" lang="nl">
+  <div class="daily-tools">
+    <h2>Dagoverzicht</h2>
+    <form action="/dagoverzicht">
+      <a href="/dagoverzicht">Vandaag</a>
+      <input type="date" aria-label="Datum" name="datum" value="<%= date %>" max="<%= today %>" required>
+      <button>Toon</button>
+    </form>
+  </div>
+  <div class="daily-week">
+    <a class="daily-arrow" aria-label="Een week eerder" href="?datum=<%= previous %>">‹</a>
+    <% for (const d of days) { %>
+      <a href="?datum=<%= d.key %>" <%- d.key === date ? 'aria-current="date"' : '' %>>
+        <span><%= d.label %></span>
+        <strong><%= d.auth?.logins ?? '–' %></strong> <%= d.auth?.logins === 1 ? 'login' : 'logins' %>
+        <small><%= d.runs %> syncs</small>
+      </a>
+    <% } %>
+    <% if (next) { %><a class="daily-arrow" aria-label="Een week later" href="?datum=<%= next %>">›</a><% } else { %><span class="daily-arrow" aria-hidden="true">›</span><% } %>
+  </div>
+  <h3><%= label %></h3>
+  <div class="daily-metrics">
+    <div><span>Sportlink-logins</span><strong><%= auth?.logins ?? '–' %></strong>
+      <small><%= auth ? auth.api + ' via API · ' + auth.browser + ' via browser · ' + auth.mislukt + ' mislukt' : 'Geen registratie beschikbaar' %></small>
+    </div>
+    <div><span>Sessie hergebruikt</span><strong><%= auth?.hergebruikt ?? '–' %></strong>
+      <small><%= auth ? auth.vernieuwd + ' tokenvernieuwingen · ' + auth.clubHersteld + ' clubselecties hersteld' : 'Geen registratie beschikbaar' %></small>
+    </div>
+    <div><span>Synchronisaties</span><strong><%= selected.runs %></strong>
+      <small><%= groups.length %> soorten · <%= selected.running %> bezig</small>
+    </div>
+    <div class="<%= selected.issues ? 'daily-warn' : '' %>"><span>Syncs met fouten</span><strong><%= selected.issues %></strong>
+      <small>Inclusief deels geslaagde syncs</small>
+    </div>
+  </div>
+  <% if (date === '2026-12-24' || auth?.incomplete || auth?.vernieuwenMislukt || auth?.clubMislukt) { %>
+    <p class="daily-note">
+      <% if (date === '2026-12-24') { %>Loginregistratie vanaf 09.33 uur.<% } %>
+      <% if (auth?.incomplete) { %>De loginregistratie is onvolledig.<% } %>
+      <% if (auth?.vernieuwenMislukt || auth?.clubMislukt) { %>Mislukte tokenvernieuwingen <%= auth.vernieuwenMislukt %> · Mislukte clubselecties <%= auth.clubMislukt %><% } %>
+    </p>
+  <% } %>
+  <h3>Synchronisaties per onderdeel</h3>
+  <p>Per onderdeel zie je de laatste uitvoering. Dagtotalen tellen ook herhaalde wijzigingen mee. Klap een onderdeel open voor alle tijdstippen en resultaten.</p>
+  <div class="daily-list">
+    <% for (const group of groups) { const last = group.runs[0];
+      const totals = Array.from(group.totals, ([name, n]) => n.toLocaleString('nl-NL') + ' ' + name).join(' · '); %>
+      <details>
+        <summary>
+          <b><%= group.name %></b>
+          <span><%= times(group.runs.length) %></span>
+          <div><%= last.time %> · <%= last.text || (last.status === 'success' ? 'Geen wijzigingen gemeld' : status[last.status]) %>
+            <% if (group.runs.length > 1 && totals) { %><small>Dagtotaal · <%= totals %></small>
+            <% } else if (group.runs.length > 1 && group.active && !last.text) { %><small><%= times(group.active) %> met verwerkte gegevens</small><% } %>
+          </div>
+          <span class="daily-state <%= group.issues ? 'daily-warn' : '' %>"><%= group.issues ? group.issues + ' met fouten' : status[last.status] %></span>
+        </summary>
+        <div class="daily-runs">
+          <% for (const run of group.runs) { %>
+            <a href="/run/<%= run.id %>">
+              <time><%= run.time %></time>
+              <span class="<%= run.issue ? 'daily-warn' : '' %>"><%= status[run.status] %></span>
+              <span><%= run.text || (run.status === 'success' ? 'Geen wijzigingen gemeld' : 'Bekijk details') %></span>
+              <span aria-hidden="true">›</span>
+            </a>
+          <% } %>
+        </div>
+      </details>
+    <% } %>
+    <% if (!groups.length) { %><p>Geen synchronisaties op deze dag.</p><% } %>
+  </div>
+  <p>Starttijden in Nederland. Alleen geslaagde aanmeldingen bij Sportlink tellen als login. Een streepje betekent dat er geen registratie is.</p>
+</section>
+<%- include('partials/foot') %>

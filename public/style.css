@@ -864,3 +864,57 @@ body > form button:active {
     width: 100%;
   }
 }
+
+/* Dagoverzicht */
+.dashboard nav { flex-wrap: wrap; gap: .4rem 1.15rem; }
+.daily { color: #233346; font-variant-numeric: tabular-nums; }
+.daily-tools, .daily-tools form { display:flex; align-items:center; gap:.75rem; flex-wrap:wrap; justify-content:space-between; }
+.daily h2 { margin:0; }
+.daily h3 { margin:1.75rem 0 .75rem; }
+.daily a { text-decoration:none; color:#075bac; }
+.daily-tools input, .daily-tools button { font:inherit; font-size:.9rem; padding:.5rem .75rem; border:1px solid #ccd6e2; border-radius:6px; background:white; }
+.daily-tools button { background:#075bac; color:white; cursor:pointer; }
+.daily-week { margin-top:1.25rem; display:grid; grid-template-columns:2rem repeat(7,1fr) 2rem; background:white; border:1px solid #dde3ea; border-radius:10px; padding:.35rem; }
+.daily-week > * { text-align:center; font-size:.86rem; padding:.75rem .25rem; border-radius:7px; }
+.daily-week a:hover, .daily summary:hover, .daily-runs a:hover { background:#e9f2ff; }
+.daily-week a[aria-current] { background:#095ba8; color:white; }
+.daily-week strong { font-size:1.4rem; display:block; margin-top:.4rem; }
+.daily small { display:block; margin-top:.35rem; font-size:.8rem; }
+.daily-week .daily-arrow { font-size:1.7rem; align-self:center; color:#b6bcc5; }
+.daily-week a.daily-arrow { color:#075bac; }
+.daily-metrics { display:grid; grid-template-columns:repeat(4,1fr); gap:.75rem; }
+.daily-metrics > div, .daily-list { border:1px solid #dde3ea; border-radius:10px; background:white; padding:1rem; }
+.daily-metrics span { font-size:.9rem; font-weight:600; }
+.daily-metrics strong { display:block; font-size:2rem; margin:.45rem 0; }
+.daily p, .daily-metrics small, .daily-list small { color:#576575; line-height:1.45; }
+.daily p { font-size:.9rem; margin:.5rem 0 1rem; }
+.daily .daily-warn, .daily .daily-note { color:#a03c08; }
+.daily-list { padding:0; overflow:hidden; }
+.daily-list > p { padding:1rem; margin:0; }
+.daily details + details { border-top:1px solid #e1e6ec; }
+.daily summary, .daily-runs a { display:grid; gap:.8rem; align-items:center; padding:1rem; line-height:1.45; font-size:.9rem; }
+.daily summary { grid-template-columns:1rem 1.3fr .65fr 3.5fr 1fr; cursor:pointer; }
+.daily summary::-webkit-details-marker { display:none; }
+.daily summary::before { content:'›'; color:#075bac; font-size:1.3rem; text-align:center; }
+.daily details[open] summary::before { transform:rotate(90deg); }
+.daily-state { text-align:right; color:#116741; font-size:.85rem; font-weight:600; }
+.daily-runs { max-height:24rem; overflow:auto; background:#f6f9fc; }
+.daily-runs a { grid-template-columns:4rem 7rem 1fr 1rem; border-top:1px solid #e1e6ec; padding:.75rem 1.25rem; }
+@media (max-width:900px) {
+  .daily-metrics { grid-template-columns:repeat(2,1fr); }
+  .daily summary { grid-template-columns:1rem 1fr auto auto; }
+  .daily summary div { grid-column:2/-1; grid-row:2; }
+}
+@media (max-width:700px) {
+  .dashboard main:has(.daily) { padding:1rem; }
+  .dashboard header:has(.active[href="/dagoverzicht"]) { padding:1rem; }
+  .dashboard nav { font-size:.88rem; gap:.25rem .75rem; }
+  .daily-week { grid-template-columns:repeat(4,1fr); gap:.2rem; }
+  .daily-week .daily-arrow { padding:0; }
+  .daily-week > :first-child { grid-column:1/3; grid-row:3; }
+  .daily-week > :last-child { grid-column:3/5; grid-row:3; }
+  .daily summary, .daily-runs a { padding:.7rem; gap:.5rem; font-size:.83rem; }
+  .daily-runs a { grid-template-columns:3rem 1fr 1rem; }
+  .daily-runs a span:nth-child(3) { grid-row:2; grid-column:1/-1; }
+  .daily-metrics > div { padding:.75rem; }
+}
