@@ -82,9 +82,105 @@ def differences(before, after):
             'removed': sorted(before.keys()-after.keys()),
             'changed': sorted(k for k in before.keys() & after.keys() if before[k]!=after[k])}
 
+THEME = 'wp-content/themes/rondo-club'
+RELEASES = '/srv/rondo-prod/.rondo-releases/rondo-club'
+SIGNERS = Path('/etc/rondo-security-signers')
+MU = {'wp-content/mu-plugins/rondo-'+part+'.php' for part in
+      ('00-release','error-monitoring','admin-two-factor','sync-origin','sync-service')}
+LINK = re.compile('link:'+re.escape(RELEASES)+r'/([0-9a-f]{40}-(\d{8}T\d{6})-[A-Za-z0-9]{6})/rondo-club')
+
+
+def scope(key):
+    # Runtime secrets and their links do not come from the release archive.
+    if key in MU:
+        return 'mu/'+key.split('/')[-1]
+    if key.startswith(THEME+'/'):
+        path = key[len(THEME)+1:]
+        if path.split('/')[0] not in ('certs','.env'):
+            return 'theme/'+path
+    return None
+
+
+def receipt(release, files, owner):
+    import hashlib
+    entries = {}
+    for key,value in files.items():
+        name = scope(key)
+        if name:
+            if not isinstance(value,list) or value[0] != owner or value[1] & ~0o777 != 0o100000:
+                raise ValueError('Unexpected file type, mode or owner')
+            entries[name] = [value[1] & 0o777, value[2]]
+    content = json.dumps(entries,sort_keys=True,separators=(',',':')).encode()
+    return release+'\n'+hashlib.sha256(content).hexdigest()+'\n'
+
+
+def signature(release):
+    # Read untrusted paths as the site account. Bound the size and reject links.
+    code = """import os,stat,sys
+fd=os.open(sys.argv[1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+if not stat.S_ISREG(os.fstat(fd).st_mode) or os.fstat(fd).st_size > 2048:
+    sys.exit(1)
+sys.stdout.buffer.write(os.read(fd,2048))"""
+    return account('rondo-prod',RELEASES,['/usr/bin/python3','-I','-c',code,release+'.sig'])
+
+
+def verify(message, sig):
+    import tempfile
+    with tempfile.NamedTemporaryFile() as f:
+        f.write(sig.encode())
+        f.flush()
+        result = subprocess.run(['/usr/bin/ssh-keygen','-Y','verify','-f',str(SIGNERS),
+                                 '-I','club-ci','-n','rondo-prod-release-v1','-s',f.name],
+                                input=message,text=True,capture_output=True,timeout=5)
+        return result.returncode == 0
+
+
+def accept_release(old, data):
+    import calendar
+    new = LINK.fullmatch(str(data.get(THEME,'')))
+    prev = LINK.fullmatch(str(old.get(THEME,'')))
+    if not new or not prev or new[2] <= prev[2]:
+        return old
+    try:
+        age = time.time()-calendar.timegm(time.strptime(new[2],'%Y%m%dT%H%M%S'))
+        if not -60 <= age < 1800:
+            return old
+        message = receipt(new[1],data,old[THEME+'/functions.php'][0])
+        # The link may switch during a scan. Wait briefly for the health checks.
+        for attempt in range(7):
+            try:
+                sig = signature(new[1])
+                break
+            except subprocess.CalledProcessError:
+                if attempt == 6 or age > 240:
+                    raise
+                time.sleep(5)
+        if not verify(message,sig):
+            return old
+    except (OSError,ValueError,KeyError,subprocess.SubprocessError):
+        return old
+    # Merge authenticated files only. Concurrent changes elsewhere must still alert.
+    merged = {k:v for k,v in old.items() if not scope(k)}
+    merged.update({k:v for k,v in data.items() if k == THEME or scope(k)})
+    return merged
+
+
+def compare_release(old,data):
+    merged = accept_release(old,data)
+    if merged is not old:
+        changes = differences(old,merged)
+        print('Verified production deployment', LINK.fullmatch(data[THEME])[1],flush=True)
+        for key,paths in changes.items():
+            if paths:
+                print(f'RONDO-AUDIT files_{key} {len(paths)}',flush=True)
+        tmp = BASELINE.with_suffix('.tmp')
+        tmp.write_text(json.dumps(merged))
+        tmp.replace(BASELINE)
+    return differences(merged,data)
+
 def check_files(state,counts):
     data = inventory()
-    diff = differences(json.loads(BASELINE.read_text()),data)
+    diff = compare_release(json.loads(BASELINE.read_text()),data)
     report = STATE.with_name('changes.json')
     import hashlib
     changed = {k:data[k] for k in diff['added']+diff['changed']}

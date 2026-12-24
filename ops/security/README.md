@@ -65,9 +65,28 @@ Every five minutes the scanner runs as rondo-prod with Python 3.11+ and records
 SHA-256, owner and mode for PHP-like files and .htaccess/.user.ini under production
 including uploads. It records link targets and follows only the active Club release
 under the designated release tree. Read /var/lib/rondo-security/changes.json for
-paths. Only counts are emailed. A normal release can change the theme link,
-version metadata and plugin code. There is no automatic trust on deploy.
+paths. Only counts are emailed.
 After a new baseline, allow the next scan to clear the difference report.
+
+## Verified Club releases
+
+Pin the verified production CI public key in /etc/rondo-security-signers
+(root owned, mode 0600). Update the pin when rotating the deployment key.
+
+```text
+club-ci namespaces="rondo-prod-release-v1" ssh-ed25519 <public-key-base64>
+```
+
+CI signs the release ID and inventory digest after health checks. The monitor
+checks the adjacent <release-id>.sig against the live tracked theme files and
+the managed MU plugins, including modes and expected owner. It accepts only
+a newer release less than 30 minutes old, allowing one minute of clock skew.
+It waits up to 30 seconds for a fresh deployment to finish signing.
+
+Verified changes update only that part of the baseline and retain file counts
+in the audit log without sending email. Runtime secrets, certificates and other
+WordPress paths still alert independently. Missing or invalid signatures,
+rollbacks and mismatched releases follow the normal alert process.
 
 ## Sync service identity
 
