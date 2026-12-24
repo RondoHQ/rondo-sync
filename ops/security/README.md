@@ -103,3 +103,17 @@ wp --exec='define("REST_REQUEST",true);$_SERVER["REQUEST_URI"]="/wp-json/rondo/v
 
 This checks access to registered write handlers. Separately verify live reads and
 scheduled job outcomes. It cannot verify that absent or retired routes exist.
+
+## Demo administrator email codes
+
+The demo showcase blocks outbound mail. Its administrator uses the WordPress
+Two Factor plugin and the Club admin two-factor MU plugin. Only the email code
+hook uses the local socket. The recipient must match the single operator in
+/etc/rondo-security-recipient. Review this pin before changing administrators.
+The service uses the existing Sync Lettermint sender. Demo receives no mail key.
+
+Install demo-code.cjs as /usr/local/libexec/rondo-demo-code.cjs and the
+rondo-demo-code.socket and rondo-demo-code@.service units in /etc/systemd/system
+as root, mode 0644. Run systemctl daemon-reload and systemctl enable --now
+rondo-demo-code.socket before enabling the MU plugin. Check the socket and
+provider on restore. Ordinary showcase messages must remain blocked.

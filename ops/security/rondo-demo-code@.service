@@ -1,0 +1,17 @@
+[Unit]
+Description=Send a Rondo demo administrator verification code
+[Service]
+User=rondo-sync
+LoadCredential=recipient:/etc/rondo-security-recipient
+ExecStart=/usr/local/bin/node /usr/local/libexec/rondo-demo-code.cjs
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=9
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=

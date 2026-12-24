@@ -1,0 +1,14 @@
+[Unit]
+Description=Rondo demo administrator verification socket
+
+[Socket]
+ListenStream=/run/rondo-demo-code.sock
+Accept=yes
+SocketUser=root
+SocketGroup=rondo-demo
+SocketMode=0660
+MaxConnections=2
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
