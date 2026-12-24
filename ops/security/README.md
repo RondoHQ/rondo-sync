@@ -25,7 +25,7 @@ Run tests with `python3 -m unittest discover -s ops/security`.
 2. Put one verified operator address in /etc/rondo-security-recipient (root 0600).
    The production admin address was used at setup. Changes to the WordPress
    setting do not automatically redirect alerts.
-3. Create /var/lib/rondo-security (root 0700). On first install only, run
+3. Configure the heartbeat as described below. Create /var/lib/rondo-security (root 0700). After verifying the installed code, run the baseline command below. On first install only, run
    `umask 077; python3 -I /usr/local/libexec/rondo-security.py --init` to
    baseline the current production accounts and start at the log's end.
    Preserve state.json on updates.
@@ -42,3 +42,45 @@ The security log stores timestamp, host and category only. Check normal
 access logs locally for details. Repeated alerts per category or account
 are grouped for 15 minutes. Unsent counts survive a failed delivery and
 retry on the next run. Check the systemd journal if mail delivery itself fails.
+
+## Integrity and external heartbeat
+
+Provision a Heartbeat monitor in GlitchTip on yolo1 for the rondo-sync project,
+interval 300 seconds, one missed window, with project uptime email notifications.
+Install only its endpoint path under /etc/rondo-security-heartbeat (root 0600).
+Never commit it. The host is fixed to errors.rondo.club. A successful minute run
+posts a heartbeat after the account inventory, nginx log check, any due file scan
+and any queued alert delivery. GlitchTip checks on its own schedule, so detection
+can take another interval. The existing website and Sync health checks are separate.
+
+Run the following as root after checking core checksums, plugin sources, and the
+release. This replaces the reference, so review every difference before doing so.
+
+```sh
+umask 077
+python3 -I /usr/local/libexec/rondo-security.py --baseline
+```
+
+Every five minutes the scanner runs as rondo-prod with Python 3.11+ and records
+SHA-256, owner and mode for PHP-like files and .htaccess/.user.ini under production
+including uploads. It records link targets and follows only the active Club release
+under the designated release tree. Read /var/lib/rondo-security/changes.json for
+paths. Only counts are emailed. A normal release can change the theme link,
+version metadata and plugin code. There is no automatic trust on deploy.
+After a new baseline, allow the next scan to clear the difference report.
+
+## Sync service identity
+
+The roleless rondo-sync account is bound to the application password UUID and
+source IP configured in production. Keep the application password exclusively in
+Sync's private environment. Both Sync MU plugins ship from rondo-club.
+After updates, run this from the WordPress root as the site user, piping in
+verify-sync.php. It requires sample records, including an open todo, and never
+invokes a write handler.
+
+```sh
+wp --exec='define("REST_REQUEST",true);$_SERVER["REQUEST_URI"]="/wp-json/rondo/v1/people/filtered";' eval-file - < /path/to/verify-sync.php
+```
+
+This checks access to registered write handlers. Separately verify live reads and
+scheduled job outcomes. It cannot verify that absent or retired routes exist.

@@ -32,11 +32,87 @@ mail.email.from('Rondo Security <'+process.env.LETTERMINT_FROM_EMAIL+'>')
 .catch(()=>{process.exitCode=1});
 '''
 
-def account(user, cwd, command, stdin=''):
+def account(user, cwd, command, stdin='', timeout=25):
     # No application or application-controlled environment is loaded as root.
     return subprocess.run(['/usr/sbin/runuser', '-u', user, '--', *command],
                           cwd=cwd, input=stdin, text=True, capture_output=True,
-                          check=True, timeout=25).stdout
+                          check=True, timeout=timeout).stdout
+
+BASELINE = STATE.with_name('integrity.json')
+HEARTBEAT = Path('/etc/rondo-security-heartbeat')
+# Run as the site user. Never follow arbitrary symlinks or read site files as root.
+SCAN = r'''
+import hashlib, json, os, re, stat
+from pathlib import Path
+files = {}
+theme = Path('wp-content/themes/rondo-club')
+def failed(error):
+    raise error
+def scan(root, prefix):
+    for directory, dirs, names in os.walk(root, onerror=failed):
+        for name in dirs + names:
+            path = Path(directory)/name
+            relative = str(prefix/path.relative_to(root))
+            if path.is_symlink():
+                files[relative] = 'link:' + os.readlink(path)
+            elif re.search(r'\.(?:php\d*|phtml|phar|pht|inc|htaccess|user\.ini)(?:$|\.)', name, re.I):
+                with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as f:
+                    info = os.fstat(f.fileno())
+                    if not stat.S_ISREG(info.st_mode):
+                        raise ValueError('Non-regular PHP file')
+                    digest = hashlib.file_digest(f, 'sha256').hexdigest()
+                    files[relative] = [info.st_uid, info.st_mode, digest]
+scan(Path('.'),Path('.'))
+if theme.is_symlink():
+    target = theme.resolve(strict=True)
+    if not target.is_relative_to(Path('/srv/rondo-prod/.rondo-releases/rondo-club')):
+        raise ValueError('Unexpected release path')
+    scan(target,theme)
+if not {'wp-config.php','wp-settings.php','wp-content/mu-plugins/rondo-sync-service.php'} <= files.keys():
+    raise ValueError('Incomplete WordPress inventory')
+print(json.dumps(files))
+'''
+
+def inventory():
+    return json.loads(account('rondo-prod','/srv/rondo-prod/public_html',
+                              ['/usr/bin/python3','-I','-c',SCAN],timeout=85))
+
+def differences(before, after):
+    return {'added': sorted(after.keys()-before.keys()),
+            'removed': sorted(before.keys()-after.keys()),
+            'changed': sorted(k for k in before.keys() & after.keys() if before[k]!=after[k])}
+
+def check_files(state,counts):
+    data = inventory()
+    diff = differences(json.loads(BASELINE.read_text()),data)
+    report = STATE.with_name('changes.json')
+    import hashlib
+    changed = {k:data[k] for k in diff['added']+diff['changed']}
+    signature = hashlib.sha256(json.dumps([diff,changed],sort_keys=True).encode()).hexdigest()
+    if signature != state.get('changes'):
+        tmp = report.with_suffix('.tmp')
+        tmp.write_text(json.dumps(diff,indent=2))
+        tmp.replace(report)
+        for key,paths in diff.items():
+            if paths:
+                counts['WordPress files '+key] = len(paths)
+        state['changes'] = signature
+    state['last_scan'] = int(time.time())
+
+def heartbeat():
+    import http.client
+    endpoint = HEARTBEAT.read_text().strip()
+    if not re.fullmatch(r'/api/0/organizations/[\w-]+/heartbeat_check/[a-f0-9-]{36}/',endpoint):
+        raise ValueError('Invalid heartbeat configuration')
+    conn = http.client.HTTPSConnection('errors.rondo.club', timeout=7)
+    try:
+        conn.request('POST',endpoint,body=b'')
+        response = conn.getresponse()
+        result = json.load(response)
+        if response.status not in (200,201) or not (result.get('isUp') or result.get('is_up')):
+            raise RuntimeError('GlitchTip did not acknowledge the heartbeat')
+    finally:
+        conn.close()
 
 def snapshot():
     data = json.loads(account('rondo-prod', '/srv/rondo-prod/public_html',
@@ -95,7 +171,7 @@ def deliver(alerts):
         raise ValueError('Invalid alert recipient')
     body = 'Rondo production security monitor\n'+time.strftime('%Y-%m-%d %H:%M %Z')+'\n'
     body += '\n'.join(f'{k} ({v})' for k,v in sorted(alerts.items()))
-    body += '\nReview WordPress access and /var/log/nginx/rondo-security.log on srv1.rondo.'
+    body += '\nReview /var/lib/rondo-security/changes.json and /var/log/nginx/rondo-security.log on srv1.rondo.'
     account('rondo-sync','/srv/rondo-sync',['/usr/local/bin/node','-e',SEND],
             json.dumps(dict(to=to,text=body)))
 
@@ -105,6 +181,13 @@ def save(state):
     tmp.replace(STATE)
 
 def main():
+    if sys.argv[1:] == ['--baseline']:
+        data = inventory()
+        tmp = BASELINE.with_suffix('.tmp')
+        tmp.write_text(json.dumps(data))
+        tmp.replace(BASELINE)
+        print('Baseline files:',len(data))
+        return
     init = sys.argv[1:] == ['--init']
     if init and STATE.exists():
         raise RuntimeError('Already armed')
@@ -123,6 +206,13 @@ def main():
         items = None
         counts['WordPress monitor failure'] = 1
     now = int(time.time())
+    if now-state.get('last_scan',0) >= 285:
+        try:
+            check_files(state,counts)
+        except Exception:
+            counts['integrity monitor failure'] = 1
+            print('Integrity scan failed',file=sys.stderr)
+    healthy = not any(k.endswith('monitor failure') for k in counts)
     alerts = update(state,items,counts,now)
     save(state)
     if alerts:
@@ -133,6 +223,8 @@ def main():
             del state['pending'][k]
         save(state)
         print('Security digest accepted')
+    if healthy:
+        heartbeat()
 
 if __name__ == '__main__':
     main()

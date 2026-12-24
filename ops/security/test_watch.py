@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -38,7 +40,38 @@ class SecurityTests(unittest.TestCase):
             self.assertEqual(counts,{'wordpress_rejected':1,'sensitive_success':1})
             self.assertFalse(watch.read_log(log,cursor)[0])
 
-    def test_retry(self):
+    @unittest.skipUnless(sys.version_info >= (3,11), 'Production scanner requires Python 3.11')
+    def test_scanner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ['wp-config.php','wp-settings.php','wp-content/mu-plugins/rondo-sync-service.php',
+                         'wp-content/uploads/unexpected.PHP','wp-content/uploads/image.jpg']:
+                path = root/name
+                path.parent.mkdir(parents=True,exist_ok=True)
+                path.write_bytes(b'fixture')
+            (root/'link').symlink_to(root/'wp-content',target_is_directory=True)
+            def scan():
+                return json.loads(subprocess.check_output([sys.executable,'-I','-c',watch.SCAN],cwd=tmp))
+            before = scan()
+            self.assertIn('wp-content/uploads/unexpected.PHP',before)
+            self.assertNotIn('wp-content/uploads/image.jpg',before)
+            self.assertFalse(any(k.startswith('link/') for k in before))
+            (root/'wp-config.php').chmod(0o600)
+            (root/'wp-settings.php').write_bytes(b'changed')
+            (root/'wp-content/uploads/unexpected.PHP').unlink()
+            (root/'wp-content/uploads/new.phtml').write_bytes(b'new')
+            diff = watch.differences(before,scan())
+            self.assertEqual(diff['added'],['wp-content/uploads/new.phtml'])
+            self.assertEqual(diff['removed'],['wp-content/uploads/unexpected.PHP'])
+            self.assertIn('wp-settings.php',diff['changed'])
+
+    def test_diff(self):
+        self.assertEqual(watch.differences({'old':1,'same':2,'edit':1},{'new':1,'same':2,'edit':3}),
+                         {'added':['new'],'removed':['old'],'changed':['edit']})
+
+    @patch.object(watch,'heartbeat')
+    @patch.object(watch,'check_files')
+    def test_retry(self,scan,beat):
         with tempfile.TemporaryDirectory() as tmp, patch.object(watch,'snapshot',return_value=[]), \
                 patch.object(watch,'STATE',Path(tmp)/'state'), patch.object(watch,'LOG',Path(tmp)/'log'), \
                 patch.object(watch,'deliver') as mail:
@@ -47,12 +80,19 @@ class SecurityTests(unittest.TestCase):
             mail.side_effect = RuntimeError
             with self.assertRaises(RuntimeError):
                 watch.main()
+            beat.assert_not_called()
             mail.side_effect = None
-            watch.main()
+            with patch('builtins.print'):
+                watch.main()
             mail.assert_called_with({'sync_rejected':1})
             self.assertFalse(json.loads(watch.STATE.read_text())['pending'])
             watch.main()
             self.assertEqual(mail.call_count,2)
+            self.assertEqual(beat.call_count,2)
+            scan.side_effect = OSError
+            with patch('builtins.print'):
+                watch.main()
+            self.assertEqual(beat.call_count,2)
 
 
 if __name__ == '__main__':
