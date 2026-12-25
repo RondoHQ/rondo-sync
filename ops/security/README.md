@@ -37,9 +37,14 @@ The minute timer detects new production administrator IDs and application
 password UUIDs present at the next sample. Changes reversed inside a minute
 can be missed. Rejected Sync route requests and rejected production Basic
 auth requests are recorded separately. Sensitive 2xx responses trigger an
-alert, as do ten blocked attempts within five minutes across the sites.
+immediate alert. Blocked requests for sensitive files are audited every minute
+and queued separately by site and Amsterdam calendar date. At 08:00 Europe/Amsterdam
+the first available run emails one digest covering completed days with activity.
+Empty days do not generate mail. Failed deliveries retain the queue for retry.
+On migration the monitor includes already audited blocks from the current day
+up to the saved cursor in the current log without auditing them again.
 The security log stores timestamp, host and category only. Check normal
-access logs locally for details. Repeated alerts per category or account
+access logs locally for details. Repeated immediate alerts per category or account
 are grouped for 15 minutes. Unsent counts survive a failed delivery and
 retry on the next run. Check the systemd journal if mail delivery itself fails.
 

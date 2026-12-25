@@ -20,11 +20,73 @@ class SecurityTests(unittest.TestCase):
         self.assertEqual(watch.update(state,items,{'sync_rejected':1},3120),{})
         self.assertEqual(watch.update(state,items,{},3960),{'sync_rejected':1})
 
-    def test_burst(self):
+    def test_blocked_audited_while_other_alerts_immediate(self):
+        counts = {'sensitive_blocked':110,'sensitive_success':1,'wordpress_rejected':2,
+                  'sync_rejected':1,'WordPress files changed':1}
         state = {}
-        self.assertFalse(watch.update(state,[],{'sensitive_blocked':9},3000))
-        self.assertFalse(watch.update(state,[],{'sensitive_blocked':1},3360))
-        self.assertEqual(watch.update(state,[],{'sensitive_blocked':9},3420),{'sensitive_blocked':10})
+        with patch('builtins.print') as journal:
+            watch.audit(state,[],counts)
+        journal.assert_any_call('RONDO-AUDIT sensitive_blocked 110',flush=True)
+        other = {k:v for k,v in counts.items() if k!='sensitive_blocked'}
+        self.assertEqual(watch.update(state,[],counts,3000),other)
+        self.assertEqual(state['pending'],other)
+
+    def test_migration_rotation_and_midnight(self):
+        now = watch.datetime(2026,12,25,23,59,tzinfo=watch.LOCAL).timestamp()
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp)/'events.log'
+            log.write_text('2026-12-24T23:59:00+01:00 demo.rondo.club sensitive_blocked\n'
+                           '2026-12-25T10:00:00+01:00 rondo.svawc.nl sensitive_blocked\n')
+            cursor = [log.stat().st_ino,log.stat().st_size]
+            daily = {}
+            counts,cursor = watch.read_log(log,cursor,daily,now,seed=True)
+            self.assertEqual(counts,{})
+            self.assertEqual(daily,{'2026-12-25':{'Production':1}})
+            with log.open('a') as f:
+                f.write('2026-12-25T23:59:59+01:00 demo.rondo.club sensitive_blocked\n')
+            log.rename(str(log)+'.1')
+            log.write_text('2026-12-26T00:00:01+01:00 sync.rondo.club sensitive_blocked\n')
+            counts,cursor = watch.read_log(log,cursor,daily,now+90)
+            self.assertEqual(counts,{'sensitive_blocked':2})
+            self.assertFalse(watch.read_log(log,cursor,daily,now+120)[0])
+            self.assertEqual(daily,{'2026-12-25':{'Production':1,'Demo':1},'2026-12-26':{'Sync':1}})
+
+    @patch.object(watch,'heartbeat')
+    @patch.object(watch,'check_files')
+    @patch.object(watch,'snapshot',return_value=[])
+    def test_daily_retry_and_priority(self,*unused):
+        now = watch.datetime(2026,7,5,8,tzinfo=watch.LOCAL).timestamp()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(watch,'STATE',Path(tmp)/'state'), \
+                patch.object(watch,'LOG',Path(tmp)/'log'), patch.object(watch,'send') as mail, \
+                patch.object(watch.time,'time',return_value=now-60) as clock, patch('builtins.print'):
+            watch.LOG.write_text('2026-07-04T22:00:00+02:00 demo.rondo.club sensitive_blocked\n'*11+
+                                 '2026-07-05T07:00:00+02:00 rondo.svawc.nl sensitive_blocked\n')
+            watch.save({'cursor':[watch.LOG.stat().st_ino,0]})
+            watch.main()
+            mail.assert_not_called()
+            with watch.LOG.open('a') as f:
+                f.write('2026-07-05T07:59:59+02:00 demo.rondo.club sensitive_success\n')
+            clock.return_value = now
+            mail.side_effect = [None,RuntimeError]
+            with self.assertRaises(RuntimeError):
+                watch.main()
+            self.assertEqual(mail.call_args_list[0].args[0],'[Rondo] Security alert')
+            self.assertIn('sensitive_success (1)',mail.call_args_list[0].args[1])
+            self.assertEqual(mail.call_args.args[0],'[Rondo] Daily security digest')
+            self.assertIn('Demo (11)',mail.call_args.args[1])
+            self.assertNotIn('Production',mail.call_args.args[1])
+            mail.side_effect = None
+            watch.main()
+            self.assertEqual(mail.call_args_list[1],mail.call_args_list[2])
+            watch.main()
+            self.assertEqual(mail.call_count,3)
+            self.assertEqual(json.loads(watch.STATE.read_text())['blocked_daily'],{'2026-07-05':{'Production':1}})
+            clock.return_value += 86400
+            watch.main()
+            self.assertIn('Production (1)',mail.call_args.args[1])
+            clock.return_value += 86400
+            watch.main()
+            self.assertEqual(mail.call_count,4)
 
     def test_rotation(self):
         with tempfile.TemporaryDirectory() as tmp:

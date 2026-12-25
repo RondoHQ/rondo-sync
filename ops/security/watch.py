@@ -1,5 +1,7 @@
 """Minute-by-minute Rondo security checks. Run from the systemd timer."""
 import json
+from datetime import datetime
+from zoneinfo import ZoneInfo
 import os
 import re
 import subprocess
@@ -24,10 +26,10 @@ echo json_encode($items);
 SEND = r'''
 require('dotenv').config({quiet:true});
 const {Lettermint}=require('lettermint');
-const {to,text}=JSON.parse(require('fs').readFileSync(0,'utf8'));
+const {to,text,subject}=JSON.parse(require('fs').readFileSync(0,'utf8'));
 const mail=new Lettermint({sendingToken:process.env.LETTERMINT_API_TOKEN});
 mail.emails.compose().from('Rondo Security <'+process.env.LETTERMINT_FROM_EMAIL+'>')
-.to(to).subject('[Rondo] Security alert').text(text).send()
+.to(to).subject(subject).text(text).send()
 .then(r=>{if(!r?.message_id && !r?.id)process.exitCode=1})
 .catch(()=>{process.exitCode=1});
 '''
@@ -331,7 +333,24 @@ def snapshot():
         raise ValueError('Invalid WordPress inventory')
     return sorted(data)
 
-def read_log(log, cursor):
+LOCAL = ZoneInfo('Europe/Amsterdam')
+SITES = {'rondo.svawc.nl':'Production', 'demo.rondo.club':'Demo', 'sync.rondo.club':'Sync'}
+
+
+def record_blocked(daily, fields, now, today_only=False):
+    today = datetime.fromtimestamp(now,LOCAL).date()
+    try:
+        day = datetime.fromisoformat(fields[0]).astimezone(LOCAL).date()
+    except ValueError:
+        day = today
+    if today_only and day != today:
+        return
+    site = SITES.get(fields[1] if len(fields)==3 else '', 'Other')
+    totals = daily.setdefault(day.isoformat(),{})
+    totals[site] = totals.get(site,0)+1
+
+
+def read_log(log, cursor, daily=None, now=None, seed=False):
     counts = {}
     with log.open('rb') as current:
         inode = os.fstat(current.fileno()).st_ino
@@ -339,9 +358,21 @@ def read_log(log, cursor):
             if os.fstat(stream.fileno()).st_size >= offset:
                 stream.seek(offset)
             for line in stream:
-                event = line.decode('ascii','replace').strip().split(' ')[-1]
+                fields = line.decode('ascii','replace').split()
+                event = fields[-1] if fields else ''
+                if daily is not None and event=='sensitive_blocked':
+                    record_blocked(daily,fields,now)
                 if event in EVENTS:
                     counts[event] = counts.get(event,0) + 1
+        # On migration, count today's previously audited lines only for the digest.
+        if seed and cursor and cursor[0]==inode and cursor[1]<=os.fstat(current.fileno()).st_size:
+            while current.tell()<cursor[1]:
+                line = current.readline()
+                if not line:
+                    break
+                fields = line.decode('ascii','replace').split()
+                if fields and fields[-1]=='sensitive_blocked':
+                    record_blocked(daily,fields,now,today_only=True)
         if cursor is None:
             current.seek(0,2)
         elif cursor[0] == inode:
@@ -361,27 +392,49 @@ def update(state, items, counts, now):
             # Retain UUIDs for comparison only.
             counts['New ' + ' '.join(label[:4])] = counts.get('New ' + ' '.join(label[:4]),0)+1
         state['items'] = items
-    bursts = [pair for pair in state.get('bursts',[]) if pair[0] > now-300]
-    if 'sensitive_blocked' in counts:
-        bursts.append([now,counts.pop('sensitive_blocked')])
-    if sum(c for _,c in bursts) >= 10:
-        counts['sensitive_blocked'] = sum(c for _,c in bursts)
-        bursts = []
-    state['bursts'] = bursts
+    # Audit already ran. Only the daily queue owns blocked requests.
+    counts.pop('sensitive_blocked',None)
     pending = state.setdefault('pending',{})
+    state.pop('bursts',None)
+    pending.pop('sensitive_blocked',None)
     for event,n in counts.items():
         pending[event] = pending.get(event,0)+n
     return {k:v for k,v in pending.items() if now-state.get('last',{}).get(k,0)>=900}
 
-def deliver(alerts):
+def send(subject,body):
     to = RECIPIENT.read_text().strip()
     if not re.fullmatch(r'[\w.+-]+@[\w.-]+',to):
         raise ValueError('Invalid alert recipient')
+    account('rondo-sync','/srv/rondo-sync',['/usr/local/bin/node','-e',SEND],
+            json.dumps(dict(to=to,text=body,subject=subject)))
+
+def deliver(alerts):
     body = 'Rondo production security monitor\n'+time.strftime('%Y-%m-%d %H:%M %Z')+'\n'
     body += '\n'.join(f'{k} ({v})' for k,v in sorted(alerts.items()))
     body += '\nReview /var/lib/rondo-security/changes.json and /var/log/nginx/rondo-security.log on srv1.rondo.'
-    account('rondo-sync','/srv/rondo-sync',['/usr/local/bin/node','-e',SEND],
-            json.dumps(dict(to=to,text=body)))
+    send('[Rondo] Security alert',body)
+
+
+def digest(state,now):
+    local = datetime.fromtimestamp(now,LOCAL)
+    today = local.date().isoformat()
+    daily = state.get('blocked_daily',{})
+    days = sorted(day for day in daily if day<today)
+    if local.hour<8 or not days or state.get('digest_sent')==today:
+        return
+    lines = ['Blocked requests for sensitive files (Europe/Amsterdam)']
+    for day in days:
+        totals = daily[day]
+        lines.extend(['',f'{day} — {sum(totals.values())} blocked requests'])
+        lines.extend(f'{site} ({count})' for site,count in sorted(totals.items()))
+    lines.extend(['','See /var/log/nginx/rondo-security.log on srv1.rondo for details.'])
+    send('[Rondo] Daily security digest', '\n'.join(lines))
+    for day in days:
+        del daily[day]
+    state['digest_sent'] = today
+    save(state)
+    print('Blocked request digest accepted')
+
 
 def save(state):
     tmp = STATE.with_suffix('.tmp')
@@ -416,8 +469,12 @@ def main():
     if init and STATE.exists():
         raise RuntimeError('Already armed')
     state = {} if init else json.loads(STATE.read_text())
+    now = int(time.time())
+    daily = {day:dict(totals) for day,totals in state.get('blocked_daily',{}).items()}
     try:
-        counts,state['cursor'] = read_log(LOG,state.get('cursor'))
+        counts,state['cursor'] = read_log(LOG,state.get('cursor'),daily,now,
+                                          seed='blocked_daily' not in state)
+        state['blocked_daily'] = daily
     except OSError:
         if init:
             raise
@@ -429,7 +486,6 @@ def main():
             raise
         items = None
         counts['WordPress monitor failure'] = 1
-    now = int(time.time())
     if now-state.get('last_scan',0) >= 285:
         try:
             check_files(state,counts)
@@ -447,7 +503,8 @@ def main():
             state['last'][k] = now
             del state['pending'][k]
         save(state)
-        print('Security digest accepted')
+        print('Immediate security alert accepted')
+    digest(state,now)
     if healthy:
         heartbeat()
         print('RONDO-AUDIT check 1',flush=True)
