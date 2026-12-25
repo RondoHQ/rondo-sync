@@ -68,6 +68,24 @@ under the designated release tree. Read /var/lib/rondo-security/changes.json for
 paths. Only counts are emailed.
 After a new baseline, allow the next scan to clear the difference report.
 
+## Verified WordPress translations
+
+The monitor checks changed, previously baselined Dutch WordPress core, plugin
+and theme PHP translations under wp-content/languages. It reads version
+headers as rondo-prod without loading WordPress. Core and plugin PHP headers
+must match the baseline. Themes use the version in style.css. The download
+helper runs as nobody and needs HTTPS access to downloads.wordpress.org.
+It reads the official ZIP in memory and compares SHA-256 for the exact member
+in the package for that version. It never installs or executes downloaded files.
+
+Only exact matches with unchanged owner and mode (0644 or 0640) advance
+the baseline. The journal records the path, version and digest, and the
+standard RONDO-AUDIT files_changed count goes to the audit collector.
+New files, removals, symlinks, permission changes, unsupported packages,
+unavailable downloads and mismatches follow the normal alert path.
+A package may be regenerated upstream with different bytes. Never accept a
+mismatch on the strength of the translation revision date alone.
+
 ## Verified Club releases
 
 Pin the verified production CI public key in /etc/rondo-security-signers

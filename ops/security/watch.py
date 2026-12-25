@@ -165,11 +165,123 @@ def accept_release(old, data):
     return merged
 
 
+LANG = 'wp-content/languages/'
+CORE_NL = {prefix+'nl_NL.l10n.php' for prefix in ('','admin-','admin-network-','continents-cities-')}
+
+# Read only version headers as the site account. Never execute site code to
+# choose a package. PHP headers must still match the integrity baseline.
+HEADERS = r'''
+import hashlib, json, os, re, sys
+versions = {}
+for path, digest in json.load(sys.stdin).items():
+    try:
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as f:
+            raw = f.read(2_000_001)
+        if len(raw)>2_000_000 or (digest and hashlib.sha256(raw).hexdigest()!=digest):
+            continue
+        pattern = rb"^\$wp_version\s*=\s*'([0-9.]+)';" if path=='wp-includes/version.php' else rb"^[ \t*]*Version:[ \t]*([0-9.]+)\s*$"
+        match = re.search(pattern,raw[:8192],re.M)
+        if match:
+            versions[path] = match[1].decode('ascii')
+    except OSError:
+        pass
+print(json.dumps(versions))
+'''
+
+# Separate unprivileged process, fixed HTTPS origin, no redirects or extraction.
+PACKS = r'''
+import hashlib, http.client, io, json, sys, zipfile
+verified = {}
+limit = 8*1024*1024
+for package, names in json.load(sys.stdin).items():
+    conn = http.client.HTTPSConnection('downloads.wordpress.org',timeout=4)
+    try:
+        conn.request('GET','/translation/'+package+'/nl_NL.zip')
+        response = conn.getresponse()
+        if response.status!=200:
+            continue
+        raw = response.read(limit+1)
+        if len(raw)>limit:
+            continue
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            members = archive.namelist()
+            for name in names:
+                if members.count(name)==1 and archive.getinfo(name).file_size<=limit:
+                    verified[package+"/"+name] = hashlib.sha256(archive.read(name)).hexdigest()
+    except Exception:
+        continue
+    finally:
+        conn.close()
+print(json.dumps(verified))
+'''
+
+
+def translation_source(name):
+    if name in CORE_NL:
+        return 'core','wp-includes/version.php'
+    match = re.fullmatch(r'(plugins|themes)/([a-z0-9-]+)-nl_NL\.l10n\.php', name)
+    if not match:
+        return None
+    folder,slug = match.groups()
+    header = 'style.css' if folder=='themes' else ('plugin.php' if slug=='magic-login' else slug+'.php')
+    return folder[:-1]+'/'+slug, 'wp-content/'+folder+'/'+slug+'/'+header
+
+
+def accept_translations(old,data):
+    candidates = {}
+    headers = {}
+    for key,prior in old.items():
+        current = data.get(key)
+        if not key.startswith(LANG) or prior==current or not isinstance(current,list):
+            continue
+        if not isinstance(prior,list) or prior[:2]!=current[:2] or current[1] not in (0o100644,0o100640):
+            continue
+        source = translation_source(key[len(LANG):])
+        if not source:
+            continue
+        package,header = source
+        if header.endswith('.php'):
+            reference = old.get(header)
+            if not isinstance(reference,list) or reference!=data.get(header):
+                continue
+            headers[header] = reference[2]
+        else:
+            headers[header] = None
+        candidates[key] = (package,header)
+    if not candidates or len(candidates)>24:
+        return old
+    try:
+        versions = json.loads(account('rondo-prod','/srv/rondo-prod/public_html',
+            ['/usr/bin/python3','-I','-c',HEADERS],json.dumps(headers),timeout=3))
+        requests = {}
+        selected = {}
+        for key,(package,header) in candidates.items():
+            version = versions.get(header,'')
+            if re.fullmatch(r'[0-9]+(?:\.[0-9]+){1,3}',version):
+                name = Path(key).name
+                requests.setdefault(package+'/'+version,[]).append(name)
+                selected[key] = package+'/'+version+'/'+name
+        if not requests:
+            return old
+        hashes = json.loads(account('nobody','/',['/usr/bin/python3','-I','-c',PACKS],
+                                    json.dumps(requests),timeout=10))
+        accepted = {k:data[k] for k,name in selected.items() if hashes.get(name)==data[k][2]}
+    except (OSError,ValueError,TypeError,AttributeError,subprocess.SubprocessError):
+        return old
+    if not accepted:
+        return old
+    for key,entry in accepted.items():
+        print('Verified WordPress translation', key, versions[candidates[key][1]], entry[2], flush=True)
+    return {**old,**accepted}
+
+
 def compare_release(old,data):
     merged = accept_release(old,data)
     if merged is not old:
-        changes = differences(old,merged)
         print('Verified production deployment', LINK.fullmatch(data[THEME])[1],flush=True)
+    merged = accept_translations(merged,data)
+    if merged is not old:
+        changes = differences(old,merged)
         for key,paths in changes.items():
             if paths:
                 print(f'RONDO-AUDIT files_{key} {len(paths)}',flush=True)
